@@ -442,7 +442,9 @@ local function layout(focus, w, h)
     V.surface:SetPoint("BOTTOMRIGHT",-14,42)
     V.content:SetWidth(V.detailWidth+6)
     V.progressTrack:SetWidth(V.detailWidth)
-    V.title:SetWidth(math.max(1,w-185))
+    local titleLeft = V.host == ProfessionsFrame and V.host.PortraitContainer and 58 or 17
+    place(V.title,titleLeft,14)
+    V.title:SetWidth(math.max(1,w-titleLeft-168))
     V.status:SetWidth(w-36)
     V.status:ClearAllPoints()
     V.status:SetPoint("BOTTOMLEFT",18,10)
@@ -559,10 +561,45 @@ changeTab = function(tab, selection)
     redraw()
 end
 
+-- Forever's overview and crafting rank bars can use HIGH strata independently
+-- of their pages. Keep those bars beneath Steward without raising the entire
+-- professions window above other open windows.
+local loweredBars = {}
+local function restoreRankBars()
+    for bar, original in pairs(loweredBars) do
+        if bar:GetFrameStrata() == original.applied then
+            bar:SetFrameStrata(original.strata)
+        end
+        loweredBars[bar] = nil
+    end
+end
+
+local function nativeContentLevel(host, level)
+    local strata = host:GetFrameStrata()
+    local function include(bar)
+        if not bar then return end
+        if bar:GetFrameStrata() == "HIGH" and (strata == "MEDIUM" or strata == "LOW" or strata == "BACKGROUND") then
+            loweredBars[bar] = {strata = "HIGH", applied = strata}
+            bar:SetFrameStrata(strata)
+        end
+        level = math.max(level, bar:GetFrameLevel())
+    end
+    include(host.CraftingPage and host.CraftingPage.RankBar)
+    local content = host.BookPage and host.BookPage.ProfessionsContentFrame
+    if content then
+        for _, key in ipairs({"PrimaryProfession1","PrimaryProfession2","SecondaryProfession1","SecondaryProfession2","SecondaryProfession3"}) do
+            local card = content[key]
+            include(card and card.StatusBar)
+        end
+    end
+    return level
+end
+
 local function build(host)
     local body=CreateFrame("Frame","ProfessionStewardPage",host)
     V.body=body
     body:Hide()
+    body:SetScript("OnHide",restoreRankBars)
     body:EnableMouse(true)
     body:EnableMouseWheel(true)
     local fill=body:CreateTexture(nil,"BACKGROUND")
@@ -765,6 +802,7 @@ attachProfession=function()
         return true
     end
     if not V.frame then build(host) end
+    if V.host ~= host then restoreRankBars() end
     V.host=host
     V.body:SetParent(host)
     V.body:ClearAllPoints()
@@ -775,6 +813,7 @@ attachProfession=function()
         local part=host[key]
         if part and type(part.GetFrameLevel)=="function" then level=math.max(level,part:GetFrameLevel()) end
     end
+    if host == ProfessionsFrame then level = nativeContentLevel(host, level) end
     V.body:SetFrameLevel(level+10)
     V.body:SetScript("OnSizeChanged",function()
         if V.host and V.body:IsVisible() then redraw() end
