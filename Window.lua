@@ -1,0 +1,864 @@
+local addonName, S = ...
+local A = S.Appearance
+local tabs = { "Craft", "Skill up", "Help alts", "In Progress" }
+local V = { tab = "Craft", query = "", page = 1, rows = {}, widgets = {} }
+local MAX_ROWS = 8
+local gold = { 1, .82, .38 }
+local pale = { .86, .9, .95 }
+local muted = { .66, .73, .80 }
+local mint = { .48, .92, .78 }
+
+local function label(parent, font, text, x, y, width, color)
+    local t = A.Text(parent, font)
+    t:SetPoint("TOPLEFT", x, y)
+    t:SetWidth(width)
+    t:SetJustifyH("LEFT")
+    t:SetTextColor(unpack(color or pale))
+    t:SetText(text)
+    return t
+end
+
+local button = A.Button
+
+local function money(n)
+    if not n then return "price unknown" end
+    n = math.ceil(n)
+    local g, s, c = math.floor(n / 10000), math.floor(n / 100) % 100, n % 100
+    if g > 0 then return ("%dg %ds %dc"):format(g, s, c) end
+    if s > 0 then return ("%ds %dc"):format(s, c) end
+    return c .. "c"
+end
+
+local redraw, detail, changeTab
+local function message(text)
+    V.status:SetText(text or "")
+end
+
+-- The detail column measures wrapped labels and scrolls long plans and reviews.
+local function widget(kind)
+    V.used[kind] = (V.used[kind] or 0) + 1
+    local pool = V.widgets[kind]
+    if not pool then pool = {}; V.widgets[kind] = pool end
+    local i = V.used[kind]
+    if not pool[i] then
+        if kind == "action" or kind=="primary" then
+            pool[i] = button(V.content,"",408,nil,kind=="primary")
+        else
+            pool[i] = label(V.content, kind == "heading" and "GameFontNormalLarge" or "GameFontHighlight", "", 0, 0, 426)
+            pool[i]:SetWordWrap(true)
+        end
+    end
+    local w = pool[i]
+    if kind=="line" or kind=="heading" then w:SetWidth(V.detailWidth) end
+    w:ClearAllPoints()
+    w:SetPoint("TOPLEFT", 3, -V.y)
+    w:Show()
+    return w
+end
+
+local function line(text, heading, color)
+    local w = widget(heading and "heading" or "line")
+    w:SetTextColor(unpack(color or (heading and gold or pale)))
+    w:SetText(text or "")
+    V.y = V.y + math.max(15, w:GetStringHeight()) + (heading and 10 or 6)
+end
+
+local function action(text, fn, primary)
+    local b = widget(primary and "primary" or "action")
+    b:SetText(text)
+    b:SetScript("OnClick", fn)
+    b:SetSize(primary and V.detailWidth or math.min(250,V.detailWidth), primary and 33 or 25)
+    V.y = V.y + (primary and 42 or 31)
+end
+
+local function setRows()
+    if V.cached then
+        V.list = {}
+        local query = V.query:lower()
+        for _, row in ipairs(V.cached) do
+            if query == "" or row.search:find(query, 1, true) then V.list[#V.list+1] = row end
+        end
+        return
+    end
+    local rows, hint = {}, nil
+    local function add(id, title, subtitle, data, recipe)
+        rows[#rows + 1] = { id = id, title = title, subtitle = subtitle, data = data, recipe = recipe,
+            search = (title .. " " .. (subtitle or "") .. " " .. (data.detail or "")):lower() }
+    end
+    if V.tab == "Craft" then
+        local recipes = S.Recipes(V.catalogue)
+        V.recipeRows = recipes
+        for _, r in ipairs(recipes) do
+            if not V.line or r.line==V.line then
+                add(r.spellID, r.name, r.profession .. (r.known and "" or " · Unlearned"), r, r)
+            end
+        end
+        hint = "Choose a profession to see its recipes."
+    elseif V.tab == "In Progress" then
+        local byID, wanted = {}, {}
+        local projects = S.Projects()
+        for _, g in ipairs(projects) do
+            if not g.trainingLine and g.spellID then wanted[g.spellID]=true end
+        end
+        V.recipeRows = #projects>0 and S.Recipes(wanted) or {}
+        for _, r in ipairs(V.recipeRows) do byID[r.spellID] = r end
+        for _, g in ipairs(projects) do
+            local subtitle = g.trainingLine and ("Train to skill " .. g.targetRank)
+                or (g.count .. (g.count == 1 and " craft left" or " crafts left") .. (g.recipientName and " · " .. g.recipientName or ""))
+            add(g, g.name, subtitle, g, byID[g.spellID])
+        end
+        hint = "Choose a recipe to start crafting."
+    elseif V.tab == "Skill up" then
+        local training, why = S.Training(nil, nil, V.fast)
+        for _, entry in ipairs(training) do
+            local r = entry.recipe
+            add(r.spellID, r.name, r.profession .. " · " .. money(entry.expectedOutOfPocket) .. " per skill point", entry, r)
+        end
+        hint = type(why) == "string" and why or "Open a profession below its current skill cap to see skill-up recipes."
+    else
+        local advice, why
+        if V.altTraining then advice, why = S.AltReadiness(S.Recipes(true))
+        else advice, why = S.AltCrafts(S.Recipes()) end
+        for _, entry in ipairs(advice) do
+            local key = table.concat({entry.guid or entry.name or "", tostring(entry.spellID or entry.itemID or ""), entry.title}, "/")
+            add(key, entry.title, entry.name or "", entry, entry.recipe)
+        end
+        hint = why
+    end
+    V.cached, V.hint = rows, hint
+    setRows()
+end
+
+local function addGoal(recipe, n, recipient)
+    local goal = S.AddProject(recipe, n, recipient)
+    if goal then changeTab("In Progress", goal) end
+end
+
+local function qty()
+    local n = tonumber(V.qty:GetText())
+    if n and n == math.floor(n) and n >= 1 and n <= 999 then return n end
+    message("Enter a craft count from 1 to 999.")
+end
+
+local function orderText(review)
+    local kinds = { stock = "Request from ", shopping = "AH shopping by ", open = "", unassigned = "" }
+    for _, l in ipairs(review.lines or {}) do
+        line(("%d × %s  ·  %s%s"):format(l.quantity, l.name or ("Item " .. l.itemID), kinds[l.kind] or "", l.recipient or ""))
+    end
+end
+
+local function coveredParts(plan, visited)
+    local remaining, covered = {}, {}
+    for _,part in ipairs(plan.steps) do remaining[part.recipe.spellID] = true end
+    for _,part in ipairs(visited or {}) do
+        if not remaining[part.id] then
+            covered[#covered+1]=part
+        end
+    end
+    return covered
+end
+
+local function craftSteps(plan,covered,started)
+    for i,part in ipairs(covered or {}) do
+        line(("%d. %s · Covered"):format(i,part.name),false,muted)
+    end
+    for i,step in ipairs(plan.steps) do
+        local r = step.recipe
+        local current = started and i==1
+        line(("%d. %s × %d  ·  %s%s"):format((covered and #covered or 0)+i,r.name,step.count,r.line==186 and "Smelting" or r.profession,current and "  ·  Current" or ""),false,current and mint or pale)
+    end
+end
+
+local function projectBody(row)
+    local goal, recipe = row.data, row.recipe
+    local stage, rows = nil,V.recipeRows
+    local useAlts = goal.preferAltStock ~= false
+    line(goal.name, true, pale)
+    if goal.trainingLine then
+        local progress
+        recipe, progress, stage = S.TrainingAttempt(goal,rows)
+        line(progress, false, muted)
+        local rank = S.CurrentSkill(goal.trainingLine)
+        if rank and goal.targetRank > 0 then
+            V.progressTrack:Show()
+            V.progressTrack:SetPoint("TOPLEFT",3,-V.y)
+            V.progressFill:SetWidth(math.max(1,V.detailWidth*math.min(1,rank/goal.targetRank)))
+            V.y = V.y+16
+        end
+    end
+    if goal.recipientName then line("Craft for " .. goal.recipientName .. ".", false, mint) end
+    if recipe then
+        if V.review then
+            local review = V.review
+            if goal.trainingLine and review.spellID ~= recipe.spellID then
+                V.review = nil
+                detail(row)
+                return
+            end
+            line("Get materials", true)
+            orderText(review)
+            if #review.requests > 0 then action("Place reviewed orders", function()
+                local currentStage
+                if goal.trainingLine then
+                    local fresh, progress
+                    fresh, progress, currentStage = S.TrainingAttempt(goal)
+                    if not fresh or fresh.spellID ~= recipe.spellID then
+                        V.review = nil; redraw(); message("Training changed. Review the current materials."); return
+                    end
+                end
+                local current = S.Plan(recipe, currentStage and currentStage.count or goal.count, useAlts)
+                local ok, why = S.PlaceMaterialOrders(review, current.missing)
+                V.review = nil
+                redraw()
+                message(why or (ok and "Orders placed." or "Review the current shortages again."))
+            end,true) end
+            action("Save Auctionator shopping list", function()
+                local current = S.Plan(recipe, stage and stage.count or goal.count, useAlts)
+                local ok, why = S.SaveShoppingList(current.missing)
+                message(why or (ok and "Shopping list saved." or "Shopping list unavailable."))
+            end)
+            action("Back to steps", function() V.review = nil; detail(row) end)
+            return
+        end
+        local plan = S.Plan(recipe, stage and stage.count or goal.count, useAlts,rows)
+        local step = plan.steps[1]
+        local covered = coveredParts(plan, goal.visitedParts)
+        local run = S.RunningTraining(goal)
+        local nextAction, readyCount
+        if step and recipe.known then nextAction,readyCount=S.NextStepLabel(step,goal) end
+        local function reviewMaterials()
+            V.review = S.MaterialReview(plan.missing, useAlts)
+            V.review.spellID = recipe.spellID
+            V.scroll:SetVerticalScroll(0)
+            detail(row)
+        end
+        if stage then
+            local number = #(goal.finishedSteps or {})+1
+            line(("Step %d · Reach skill %d"):format(number,stage.to),true)
+            line(("About %d craft%s of %s"):format(stage.count,stage.count==1 and "" or "s",recipe.name))
+            if readyCount and step.recipe.spellID==recipe.spellID then
+                nextAction = ("Make %d now"):format(readyCount)
+            end
+        elseif step then
+            line(("Step %d of %d"):format(#covered+1,#covered+#plan.steps),false,muted)
+        end
+        if run then
+            line(("Making %s · %d of %d"):format(run.name,run.done,run.total),false,mint)
+            action("Stop batch",function() S.StopTrainingBatch(); redraw() end)
+        elseif nextAction then
+            action(nextAction, function()
+                local why = S.WorkStep(goal, recipe, step.recipe.spellID, useAlts)
+                redraw()
+                message(why)
+            end,true)
+        elseif step and recipe.known then
+            if #plan.missing>0 then
+                action("Get materials",reviewMaterials,true)
+            else
+                line("Your profession shows 0 craftable. Check the recipe for a required tool, station or cooldown.",false,gold)
+            end
+        end
+        if not recipe.known then
+            line("Learn " .. recipe.name .. (recipe.requiredSkill and (" at " .. recipe.profession .. " " .. recipe.requiredSkill) or "") .. ".", false, gold)
+            if recipe.skill and recipe.requiredSkill and recipe.skill < recipe.requiredSkill then
+                action("Find " .. recipe.profession .. " skill-ups", function()
+                    changeTab("Skill up")
+                    V.query = recipe.profession
+                    V.search:SetText(V.query)
+                    V.selected = nil
+                    redraw()
+                end)
+            end
+        end
+        if #plan.steps + #covered > 1 then
+            craftSteps(plan,covered,true)
+        end
+        for _, issue in ipairs(plan.issues or {}) do if type(issue) == "string" then line(issue, false, gold) end end
+        if #plan.missing > 0 then
+            for _, m in ipairs(plan.missing) do line(("Need %d × %s"):format(m.count,m.name or ("Item " .. m.itemID)),false,muted) end
+            if nextAction or run or not (step and recipe.known) then action("Get materials",reviewMaterials) end
+        end
+    elseif goal.trainingLine then
+        V.review=nil
+        if S.TrainingNeedsBook(goal) then
+            action("Next: Open " .. goal.profession,function() message(S.OpenBook(goal.trainingLine,goal.profession)) end,true)
+        end
+    elseif not goal.trainingLine then
+        line("Open the profession that teaches this recipe to refresh its materials.")
+    end
+    V.y = V.y + 8
+    action(V.optionsGoal == goal and "Fewer options" or "More options",function()
+        V.optionsGoal = V.optionsGoal ~= goal and goal or nil
+        detail(row)
+    end)
+    if stage and V.optionsGoal==goal then
+        local following = S.FollowingStep(goal,stage,rows)
+        if following then line(("Up next · %s to skill %d"):format(following.recipe.name,following.to),false,muted) end
+    end
+    local history = goal.finishedSteps or {}
+    if #history > 0 and V.optionsGoal==goal then
+        action((V.historyGoal == goal and "Hide completed steps" or "Completed steps") .. " (" .. #history .. ")",function()
+            V.historyGoal = V.historyGoal ~= goal and goal or nil
+            detail(row)
+        end)
+        if V.historyGoal == goal then
+            for i,done in ipairs(history) do line(("Step %d · %s · Reached %d"):format(i,done.name,done.to),false,muted) end
+        end
+    end
+    if V.optionsGoal == goal then
+        action(useAlts and "Use alt stock first: On" or "Use alt stock first: Off", function()
+            goal.preferAltStock = not useAlts
+            detail(row)
+        end)
+        action(goal.trainingLine and "Stop training" or "Stop tracking this recipe", function() S.RemoveProject(goal); V.optionsGoal=nil; V.historyGoal=nil; V.selected = nil; V.cached = nil; redraw() end)
+    end
+end
+
+detail = function(row)
+    for _, pool in pairs(V.widgets) do for _, w in ipairs(pool) do w:Hide() end end
+    V.used, V.y = {}, 1
+    V.progressTrack:Hide()
+    if V.completed and V.tab=="In Progress" then
+        line("Finished crafting",true,mint)
+        line(V.completed.name,true,pale)
+        if V.completed.recipientName then line("Ready to mail to " .. V.completed.recipientName .. ".") end
+        if #V.list>0 then
+            action("Continue crafting",function() V.completed=nil; redraw() end,true)
+        else
+            action("Browse recipes",function() changeTab("Craft") end,true)
+        end
+    elseif not row then
+        line(V.query ~= "" and "No matching results." or (V.hint or "No current recommendations."))
+        if V.tab=="Craft" and V.query=="" and GetProfessions and GetProfessionInfo then
+            for _,index in pairs({GetProfessions()}) do
+                local name,_,rank,cap,_,_,lineID=GetProfessionInfo(index)
+                if lineID and name and C_TradeSkillUI and C_TradeSkillUI.OpenTradeSkill
+                    and lineID~=182 and lineID~=393 and lineID~=356 then
+                    action(("%s   %d / %d"):format(name,rank or 0,cap or 0),function()
+                        message(S.OpenBook(lineID,name))
+                    end)
+                end
+            end
+        end
+        if V.tab=="In Progress" and V.query=="" then action("Browse recipes",function() changeTab("Craft") end,true) end
+    elseif V.tab == "In Progress" then
+        projectBody(row)
+    else
+        local r, entry = row.recipe, row.data
+        line(row.title, true, pale)
+        if V.tab == "Craft" then
+            line(row.subtitle)
+            if not r.known then line("You can plan this recipe before learning it.", false, gold) end
+            local count = tonumber(V.qty:GetText())
+            if not count or count<1 or count>999 or count~=math.floor(count) then
+                line("Enter 1–999 crafts to see the steps.",false,muted)
+                V.content:SetHeight(V.y)
+                return
+            end
+            local plan = S.Plan(r,count,true,V.recipeRows)
+            local multi = #plan.steps > 1
+            local existing
+            for _,g in ipairs(S.Projects()) do
+                if not g.trainingLine and not g.recipientGUID and g.spellID==r.spellID then existing=g; break end
+            end
+            if existing then
+                action("Continue crafting",function() changeTab("In Progress",existing) end,true)
+            end
+            local step=plan.steps[1]
+            local _,available
+            if not existing and not multi and step and step.recipe.spellID==r.spellID and r.known and r.itemID and not r.manual then
+                _,available=S.NextStepLabel(step,{})
+            end
+            local create=available and available>=count
+            local addLabel = existing and ("Add %d more craft%s"):format(count,count==1 and "" or "s")
+                or create and ("Create × %d"):format(count) or "Start crafting"
+            action(addLabel,function()
+                local n=qty()
+                if not n then return end
+                if create then
+                    local goal=S.AddProject(r,n)
+                    if goal then
+                        changeTab("In Progress",goal)
+                        message(S.WorkStep(goal,r,r.spellID,true))
+                    end
+                else addGoal(r,n) end
+            end,not existing)
+            if multi then
+                line("Crafting steps",true)
+                craftSteps(plan)
+                line("Materials per craft",true)
+            end
+            for _, reagent in ipairs(r.reagents or {}) do
+                local name = reagent.name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(reagent.itemID))
+                line(reagent.count .. " × " .. (name or ("Item " .. reagent.itemID)))
+            end
+        elseif V.tab == "Skill up" then
+            line(r.profession .. " · " .. math.floor(entry.chance * 100 + .5) .. "% estimated chance per craft")
+            local training
+            for _,g in ipairs(S.Projects()) do if g.trainingLine == r.line then training=g; break end end
+            if training then
+                V.qty:Hide(); V.qtyLabel:Hide()
+                action("Continue " .. r.profession .. " training",function() changeTab("In Progress",training) end,true)
+                line("Current training target · Skill " .. training.targetRank,false,muted)
+            elseif r.cap and r.itemID and not r.manual then
+                action("Start " .. r.profession .. " training", function()
+                    local goal = S.StartTraining(r, V.fast,tonumber(V.qty:GetText()) or 0)
+                    if goal then changeTab("In Progress", goal) else message("Choose a target above your current skill, up to " .. r.cap .. ", and finish any active batch.") end
+                end,true)
+            end
+            line("Materials per craft: " .. money(entry.cost))
+            line("Estimated value per skill point: " .. money(entry.expectedCost))
+            line("Estimated purchases per point after carried and eligible alt stock: " .. money(entry.expectedOutOfPocket))
+        else
+            line(entry.detail)
+        end
+        if r and V.tab == "Help alts" and not V.altTraining then
+            action("Start crafting", function() local n = qty(); if n then addGoal(r,n,entry) end end,true)
+        end
+    end
+    V.content:SetHeight(math.max(1, V.y))
+end
+
+local function place(widget, x, y)
+    widget:ClearAllPoints()
+    widget:SetPoint("TOPLEFT", x, -y)
+end
+
+-- Lay the page out in the host's own UI units so fonts inherit its scale.
+local function layout(focus, w, h)
+    local narrow = w < 610
+    local toolbar = w < 720
+    local listTop = toolbar and 148 or 117
+    local listWidth = narrow and w-30 or math.min(307,math.floor(w*.37))
+    local rowSpace = h-listTop-73
+    if narrow then rowSpace = math.min(rowSpace-110,math.floor(rowSpace*.45)) end
+    V.pageSize = math.max(1,math.min(MAX_ROWS,math.floor(rowSpace/40)))
+    local pagerTop = listTop+V.pageSize*40+3
+    local left = (focus or narrow) and 15 or listWidth+30
+    local top = focus and 84 or (narrow and pagerTop+33 or listTop-5)
+    V.detailWidth = math.max(1,w-left-14-10-29-7)
+    V.frame:SetSize(w,h)
+    place(V.surface,left,top)
+    V.surface:SetPoint("BOTTOMRIGHT",-14,42)
+    V.content:SetWidth(V.detailWidth+6)
+    V.progressTrack:SetWidth(V.detailWidth)
+    V.title:SetWidth(math.max(1,w-185))
+    V.status:SetWidth(w-36)
+    V.status:ClearAllPoints()
+    V.status:SetPoint("BOTTOMLEFT",18,10)
+    local tabWidth = math.min(92,math.floor((w-42)/4))
+    for i,name in ipairs(tabs) do
+        local tab = V.tabs[name]
+        tab:SetWidth(tabWidth)
+        place(tab,15+(i-1)*(tabWidth+4),46)
+    end
+    local searchWidth=toolbar and math.min(200,w-179) or 145
+    V.search:SetWidth(searchWidth)
+    place(V.filter,toolbar and 15 or 222,toolbar and 114 or 82)
+    local countX=toolbar and math.min(243,w-72) or 457
+    place(V.qtyLabel,toolbar and 148 or 367,toolbar and 120 or 89)
+    V.qtyLabel:SetWidth(toolbar and countX-150 or 90)
+    place(V.qty,countX,toolbar and 114 or 82)
+    for i,row in ipairs(V.rows) do
+        row:SetWidth(listWidth)
+        place(row,15,listTop+(i-1)*40)
+        row.title:SetWidth(listWidth-48)
+        row.sub:SetWidth(listWidth-48)
+    end
+    local pagerWidth=math.min(88,math.floor(listWidth/3)-3)
+    V.prev:SetWidth(pagerWidth)
+    V.next:SetWidth(pagerWidth)
+    place(V.prev,15,pagerTop)
+    place(V.next,15+listWidth-pagerWidth,pagerTop)
+    place(V.pager,15+pagerWidth+4,pagerTop+6)
+    V.pager:SetWidth(listWidth-2*pagerWidth-8)
+    V.pager:SetJustifyH("CENTER")
+    V.searchTitle:SetShown(not focus); V.search:SetShown(not focus)
+    V.refresh:SetShown(not focus)
+end
+
+redraw = function()
+    if not V.frame or not V.frame:IsShown() then return end
+    setRows()
+    -- A lone project is a task in progress. Keep its steps together without an empty browser column.
+    local focus = V.tab=="In Progress" and #V.cached<=1 and V.query==""
+    local w,h=V.body:GetWidth(),V.body:GetHeight()
+    if w<=0 or h<=0 then return end
+    if focus~=V.focus or w~=V.width or h~=V.height then
+        V.focus,V.width,V.height=focus,w,h
+        layout(focus,w,h)
+    end
+    local pageSize=V.pageSize
+    local pages = math.max(1, math.ceil(#V.list / pageSize))
+    V.page = math.max(1, math.min(pages, V.page))
+    local selected
+    for i, row in ipairs(V.list) do
+        if row.id == V.selected then
+            selected = row
+            V.page = math.ceil(i / pageSize)
+            break
+        end
+    end
+    if not V.completed then selected = selected or V.list[(V.page - 1) * pageSize + 1] end
+    V.selectedRow = selected
+    V.selected = selected and selected.id
+    V.qtyLabel:SetText(V.tab=="Skill up" and "Target skill" or "Craft count")
+    if V.tab=="Skill up" and selected and selected.recipe.line ~= V.qtyFor then
+        V.qtyFor=selected.recipe.line
+        V.qty:SetText(tostring(selected.recipe.cap or ""))
+    end
+    local altCraft = V.tab == "Help alts" and not V.altTraining
+    if altCraft and selected and V.qtyFor ~= selected.id then
+        local e = selected.data
+        V.qty:SetText(tostring(math.min(999, math.ceil((e.count or 1) / ((e.recipe and e.recipe.yield) or 1)))))
+        V.qtyFor = selected.id
+    end
+    for i, btn in ipairs(V.rows) do
+        local row = i<=pageSize and V.list[(V.page - 1) * pageSize + i] or nil
+        btn.row = row
+        btn:SetShown(row ~= nil and not focus)
+        if row then
+            local r = row.recipe
+            local icon = r and r.itemID and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(r.itemID)
+            if not icon and r and C_Spell and C_Spell.GetSpellTexture then icon=C_Spell.GetSpellTexture(r.spellID) end
+            btn.icon:SetTexture(icon or [[Interface\Icons\INV_Misc_Book_09]])
+            btn.title:SetText(row.title)
+            btn.sub:SetText(row.subtitle or "")
+            local c = A.accent
+            btn.bg:SetColorTexture(c[1],c[2],c[3],selected == row and .16 or .025)
+            btn.mark:SetShown(selected == row)
+        end
+    end
+    A.Enable(V.prev,V.page > 1)
+    A.Enable(V.next,V.page < pages)
+    V.pager:SetText(V.page .. " / " .. pages)
+    V.prev:SetShown(not focus and pages>1); V.next:SetShown(not focus and pages>1); V.pager:SetShown(not focus and pages>1)
+    V.filter:SetShown(V.tab == "Craft" or V.tab == "Skill up" or V.tab == "Help alts")
+    V.filter:SetWidth(V.tab=="Help alts" and 126 or 100)
+    if V.tab == "Skill up" then V.filter:SetText(V.fast and "Fewest crafts" or "Lowest spend")
+    elseif V.tab=="Help alts" then V.filter:SetText(V.altTraining and "Who needs crafts?" or "Who can train?")
+    else V.filter:SetText(V.catalogue and "All recipes" or "Known recipes") end
+    local quantity = selected~=nil and (V.tab == "Craft" or V.tab == "Skill up" or (altCraft and selected.recipe~=nil))
+    V.qty:SetShown(quantity)
+    V.qtyLabel:SetShown(quantity)
+    for title, b in pairs(V.tabs) do
+        b:SetShown(title~="In Progress" or V.tab=="In Progress" or #S.Projects()>0)
+        b.underline:SetShown(title == V.tab)
+    end
+    detail(selected)
+end
+
+changeTab = function(tab, selection)
+    V.tab, V.selected, V.page, V.review, V.query = tab, selection, 1, nil, ""
+    V.completed=nil
+    V.cached, V.qtyFor = nil, nil
+    V.search:SetText("")
+    V.qty:SetText("1")
+    V.scroll:SetVerticalScroll(0)
+    message("")
+    redraw()
+end
+
+local function build(host)
+    local body=CreateFrame("Frame","ProfessionStewardPage",host)
+    V.body=body
+    body:Hide()
+    body:EnableMouse(true)
+    body:EnableMouseWheel(true)
+    local fill=body:CreateTexture(nil,"BACKGROUND")
+    fill:SetAllPoints()
+    fill:SetColorTexture(.075,.071,.068,1)
+    local f = CreateFrame("Frame", "ProfessionStewardWindow", body)
+    V.frame = f
+    f:SetPoint("TOPLEFT",body,"TOPLEFT",0,0)
+    f:EnableMouse(true)
+    V.title=label(f, "GameFontNormalLarge", "Profession Steward", 17, -14, 320, gold)
+    local native = button(f,"Use original window",146,function()
+        V.original=V.host
+        V.body:Hide()
+    end)
+    native:SetPoint("TOPRIGHT",-15,-8)
+    V.tabs = {}
+    local x = 15
+    for _, name in ipairs(tabs) do
+        local width = 92
+        local b = CreateFrame("Button",nil,f)
+        b:SetSize(width,25)
+        local caption=A.Text(b,"GameFontHighlight")
+        b:SetFontString(caption)
+        caption:SetPoint("CENTER")
+        b:SetText(name)
+        b:SetScript("OnClick",function() if V.tab~=name then changeTab(name) end end)
+        b.underline = b:CreateTexture(nil,"OVERLAY")
+        b.underline:SetPoint("BOTTOMLEFT",3,0); b.underline:SetPoint("BOTTOMRIGHT",-3,0)
+        b.underline:SetHeight(2); b.underline:SetColorTexture(unpack(A.accent))
+        b:SetPoint("TOPLEFT", x, -46)
+        V.tabs[name] = b
+        x = x + width + 4
+    end
+    V.searchTitle=label(f, "GameFontHighlightSmall", "Search", 18, -89, 46, muted)
+    V.search = A.Input(f)
+    V.search:SetSize(145, 25)
+    V.search:SetPoint("TOPLEFT", 70, -82)
+    V.search:SetAutoFocus(false)
+    V.search:SetScript("OnEscapePressed", V.search.ClearFocus)
+    V.search:SetScript("OnTextChanged", function(self, user)
+        if user then V.query = self:GetText(); V.page = 1; V.selected = nil; V.review = nil; V.completed=nil; redraw() end
+    end)
+    V.filter = button(f, "Known recipes", 100, function()
+        if V.tab == "Skill up" then V.fast = not V.fast
+        elseif V.tab=="Help alts" then
+            V.altTraining=not V.altTraining
+            changeTab("Help alts")
+            return
+        else V.catalogue = not V.catalogue end
+        V.selected = nil; V.cached = nil; V.page = 1; redraw()
+    end)
+    V.filter:SetPoint("TOPLEFT", 222, -82)
+    V.qtyLabel = label(f, "GameFontHighlight", "Craft count", 353, -89, 90, muted)
+    V.qty = A.Input(f)
+    V.qty:SetAutoFocus(false)
+    V.qty:SetNumeric(true)
+    V.qty:SetMaxLetters(3)
+    V.qty:SetSize(57, 24)
+    V.qty:SetPoint("TOPLEFT", 445, -82)
+    V.qty:SetText("1")
+    V.qty:SetScript("OnEnterPressed", V.qty.ClearFocus)
+    V.qty:SetScript("OnTextChanged",function(_,user)
+        if user and V.tab=="Craft" then detail(V.selectedRow) end
+    end)
+    V.qty:SetScript("OnEscapePressed", V.qty.ClearFocus)
+    local refresh = button(f, "Refresh", 80, function() V.review = nil; V.cached = nil; message(""); redraw() end)
+    V.refresh=refresh
+    refresh:SetPoint("TOPRIGHT", -18, -82)
+    for i = 1, MAX_ROWS do
+        local b = CreateFrame("Button", nil, f)
+        b:SetSize(307, 38)
+        b:SetPoint("TOPLEFT", 15, -117 - (i - 1) * 40)
+        b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints()
+        b.mark = b:CreateTexture(nil,"ARTWORK")
+        b.mark:SetPoint("TOPLEFT"); b.mark:SetPoint("BOTTOMLEFT"); b.mark:SetWidth(2)
+        b.mark:SetColorTexture(unpack(A.accent))
+        b.icon=b:CreateTexture(nil,"ARTWORK")
+        b.icon:SetSize(27,27); b.icon:SetPoint("LEFT",7,0)
+        b.icon:SetTexCoord(.07,.93,.07,.93)
+        b.title = label(b, "GameFontHighlight", "", 42, -3, 259)
+        b.sub = label(b, "GameFontHighlightSmall", "", 42, -20, 259, muted)
+        b.title:SetWordWrap(false); b.sub:SetWordWrap(false)
+        local hover = b:CreateTexture(nil,"HIGHLIGHT")
+        hover:SetAllPoints(); hover:SetColorTexture(1,1,1,.08)
+        b:SetScript("OnClick", function(self)
+            if not self.row then return end
+            V.review = nil
+            V.completed=nil
+            V.selected = self.row.id
+            V.scroll:SetVerticalScroll(0)
+            message("")
+            redraw()
+        end)
+        V.rows[i] = b
+    end
+    local function turn(n)
+        V.selected, V.review = nil, nil; V.page = V.page + n
+        V.scroll:SetVerticalScroll(0); message(""); redraw()
+    end
+    V.prev = button(f, "Previous", 88, function() turn(-1) end)
+    V.prev:SetPoint("TOPLEFT", 16, -444)
+    V.pager = label(f, "GameFontHighlight", "", 119, -451, 102, muted)
+    V.next = button(f, "Next", 88, function() turn(1) end)
+    V.next:SetPoint("TOPLEFT", 234, -444)
+    local surface = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    V.surface=surface
+    surface:SetPoint("TOPLEFT", 337, -112); surface:SetPoint("BOTTOMRIGHT", -14, 42)
+    A.Panel(surface,false)
+    V.scroll = CreateFrame("ScrollFrame", "ProfessionStewardDetailScroll", surface, "UIPanelScrollFrameTemplate")
+    V.scroll:SetPoint("TOPLEFT", 10, -9); V.scroll:SetPoint("BOTTOMRIGHT", -29, 8)
+    V.content = CreateFrame("Frame", nil, V.scroll)
+    V.content:SetSize(438, 1)
+    V.scroll:SetScrollChild(V.content)
+    V.progressTrack=CreateFrame("Frame",nil,V.content)
+    V.progressTrack:SetSize(408,4)
+    local track=V.progressTrack:CreateTexture(nil,"BACKGROUND")
+    track:SetAllPoints(); track:SetColorTexture(.28,.28,.28,1)
+    V.progressFill=V.progressTrack:CreateTexture(nil,"ARTWORK")
+    V.progressFill:SetPoint("TOPLEFT"); V.progressFill:SetHeight(4); V.progressFill:SetColorTexture(unpack(A.accent))
+    V.status = label(f, "GameFontHighlightSmall", "", 18, -512, 790, mint)
+end
+
+local attachProfession
+function S.Open()
+    V.original=nil
+    if not attachProfession() and ToggleProfessionsBook then ToggleProfessionsBook() end
+end
+
+local function register()
+    A.ReadHost()
+    gold,pale,muted,mint = A.title,A.text,A.muted,A.accent
+    local category
+    if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
+        local page = CreateFrame("Frame")
+        label(page, "GameFontNormalLarge", "Profession Steward", 16, -16, 340, gold)
+        local open = button(page, "Open Profession Steward", 160, S.Open)
+        open:SetPoint("TOPLEFT", 16, -53)
+        local toggle = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
+        toggle:SetPoint("TOPLEFT", 16, -88)
+        label(page, "GameFontHighlight", "Show a trainer reminder when a profession is capped in a capital", 50, -98, 470, pale)
+        toggle:SetScript("OnShow", function(self) self:SetChecked(S.TrainerRemindersEnabled()) end)
+        toggle:SetScript("OnClick", function(self) S.SetTrainerReminders(self:GetChecked() == true) end)
+        page.OnDefault = function() S.SetTrainerReminders(true); toggle:SetChecked(true) end
+        category = Settings.RegisterCanvasLayoutCategory(page, "Profession Steward")
+        Settings.RegisterAddOnCategory(category)
+    end
+    local api = DaylightRecipes and DaylightRecipes.API
+    if api and api.RegisterTab then
+        api.RegisterTab("skillSteward", "Profession Steward", function(doc)
+            local buttons = {{text = "Open Profession Steward", onClick = S.Open}}
+            if category and Settings.OpenToCategory then
+                buttons[#buttons+1] = {text="Reminder settings", onClick=function() Settings.OpenToCategory(category:GetID()) end}
+            end
+            doc:Buttons(buttons)
+        end)
+    end
+    SLASH_PROFESSIONSTEWARD1 = "/professionsteward"
+    SlashCmdList.PROFESSIONSTEWARD = S.Open
+    LibStub("LibDataBroker-1.1"):NewDataObject("Profession Steward", {
+        type = "launcher", label = "Profession Steward", text = "Profession Steward",
+        icon = "Interface\\Icons\\Trade_Engineering",
+        OnClick = S.Open,
+        OnTooltipShow = function(tip)
+            tip:AddLine("Profession Steward")
+            tip:AddLine("Click to open crafting and skill-up steps.", 1, 1, 1)
+        end,
+    })
+end
+
+local watched={}
+local function watchHost(host)
+    if not host or watched[host] then return end
+    watched[host]=true
+    host:HookScript("OnShow",function() C_Timer.After(0,attachProfession) end)
+    host:HookScript("OnHide",function()
+        if V.original==host then V.original=nil end
+        if V.host==host then V.body:Hide(); V.host=nil end
+    end)
+end
+
+attachProfession=function()
+    local craft=DaylightUI and DaylightUI.Craft
+    local daylight=craft and craft.Window and craft.Window.frame
+    local native=ProfessionsFrame or TradeSkillFrame
+    watchHost(native)
+    watchHost(daylight)
+    local recipes=DaylightRecipesWindow
+    watchHost(recipes)
+    local ts=C_TradeSkillUI
+    local book=ts and ts.GetBaseProfessionInfo and ts.GetBaseProfessionInfo()
+    local host=(recipes and recipes:IsVisible() and book and recipes)
+        or (daylight and daylight:IsVisible() and daylight)
+        or (native and native:IsVisible() and native)
+    if not host then return false end
+    local otherPage=host==ProfessionsFrame and host.BookPage and host.CraftingPage
+        and not host.BookPage:IsShown() and not host.CraftingPage:IsShown()
+    if otherPage or V.original==host or (ts and ((ts.IsTradeSkillLinked and ts.IsTradeSkillLinked())
+        or (ts.IsTradeSkillGuild and ts.IsTradeSkillGuild()))) then
+        if V.body then V.body:Hide() end
+        return true
+    end
+    if not V.frame then build(host) end
+    V.host=host
+    V.body:SetParent(host)
+    V.body:ClearAllPoints()
+    V.body:SetPoint("TOPLEFT",host,"TOPLEFT",5,host==native and -27 or -39)
+    V.body:SetPoint("BOTTOMRIGHT",host,"BOTTOMRIGHT",-5,5)
+    local level=host:GetFrameLevel()
+    for _,key in ipairs({"CraftingPage","BookPage"}) do
+        local part=host[key]
+        if part and type(part.GetFrameLevel)=="function" then level=math.max(level,part:GetFrameLevel()) end
+    end
+    V.body:SetFrameLevel(level+10)
+    V.body:SetScript("OnSizeChanged",function()
+        if V.host and V.body:IsVisible() then redraw() end
+    end)
+    local page=host==ProfessionsFrame and host.CraftingPage
+    local info=(host~=ProfessionsFrame or (page and page:IsVisible())) and ts and
+        ts.GetBaseProfessionInfo and ts.GetBaseProfessionInfo()
+    local lineID=info and (info.professionID or info.skillLineID or info.parentProfessionID)
+    if lineID==1850 then lineID=186 end
+    if V.line~=lineID and V.tab=="Craft" then
+        V.selected,V.query,V.page=nil,"",1
+        V.search:SetText("")
+    end
+    V.line=lineID
+    V.cached=nil
+    V.body:Show()
+    redraw()
+    return true
+end
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("ADDON_LOADED")
+events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("BAG_UPDATE_DELAYED")
+events:RegisterEvent("TRADE_SKILL_LIST_UPDATE")
+events:RegisterEvent("TRADE_SKILL_SHOW")
+events:RegisterEvent("TRADE_SKILL_CLOSE")
+events:RegisterEvent("TRADE_SKILL_DATA_SOURCE_CHANGED")
+events:RegisterEvent("SKILL_LINES_CHANGED")
+events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+events:RegisterUnitEvent("UNIT_SPELLCAST_START","player")
+events:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED","player")
+events:RegisterUnitEvent("UNIT_SPELLCAST_FAILED","player")
+local refreshPending = false
+events:SetScript("OnEvent", function(_, event, ...)
+    if event == "ADDON_LOADED" then
+        if (...) ~= addonName then return end
+        events:UnregisterEvent("ADDON_LOADED")
+        if not IsLoggedIn() then return end
+        event = "PLAYER_LOGIN"
+    end
+    if event == "PLAYER_LOGIN" then
+        events:UnregisterEvent("PLAYER_LOGIN")
+        register()
+        if EventUtil and EventUtil.ContinueOnAddOnLoaded then
+            EventUtil.ContinueOnAddOnLoaded("Blizzard_Professions",attachProfession)
+        end
+        if EventRegistry and EventRegistry.RegisterCallback then
+            local function afterLayout() C_Timer.After(0,attachProfession) end
+            EventRegistry:RegisterCallback("ProfessionsFrame.Show",afterLayout,events)
+            EventRegistry:RegisterCallback("ProfessionsFrame.TabSet",afterLayout,events)
+        end
+        attachProfession()
+        return
+    end
+    if event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED" then
+        C_Timer.After(0,attachProfession)
+        -- A replacement recipe window can be built after the game shows its book.
+        -- Discover the newly visible host and hook it for subsequent visits.
+        if DaylightRecipes and not watched[DaylightRecipesWindow] then
+            C_Timer.After(.25,attachProfession)
+        end
+    end
+    if event == "SKILL_LINES_CHANGED" then S.CheckTrainingBatch() end
+    if event == "UNIT_SPELLCAST_START" then S.TrainingCastStarted(...); return end
+    if event == "TRADE_SKILL_CLOSE" then S.StopTrainingBatch() end
+    if event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED" then S.TrainingInterrupted(...) end
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        local target = S.RecordCraft(...)
+        if not target then return end
+        if target.count == 0 and V.status then
+            if V.tab=="In Progress" and V.selected==target then
+                V.completed, V.selected=target,nil
+                V.scroll:SetVerticalScroll(0)
+                message("")
+            else
+                message(target.name .. " complete." .. (target.recipientName and (" Mail to " .. target.recipientName .. ".") or ""))
+            end
+            V.review = nil
+        end
+    end
+    V.cached = nil
+    if not V.body or not V.body:IsVisible() or V.review or refreshPending then return end
+    refreshPending = true
+    C_Timer.After(.2, function() refreshPending = false; if not V.review then redraw() end end)
+end)
