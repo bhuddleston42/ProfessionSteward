@@ -88,14 +88,15 @@ function S.TrainingNeedsBook(goal)
         and C_TradeSkillUI and not professionOpen(C_TradeSkillUI,{line=goal.trainingLine,profession=goal.profession})
 end
 
-function S.OpenBook(line, name)
+function S.OpenBook(line, name, browsing)
     if InCombatLockdown and InCombatLockdown() then return "Finish combat to open a profession." end
     local ts = C_TradeSkillUI
     if ts and ts.OpenTradeSkill and line then
         local ok, opened = pcall(ts.OpenTradeSkill, line)
-        if ok and opened ~= false then return "Choose Next once the profession opens." end
+        if ok and opened ~= false then return browsing and "" or "Choose Next once the profession opens." end
     end
-    return "Open " .. (line == 186 and "Smelting" or name) .. " from your spellbook, then choose Next."
+    return "Open " .. (line == 186 and "Smelting" or name) .. " from your spellbook" ..
+        (browsing and "." or ", then choose Next.")
 end
 
 -- Resolve the first unfinished operation again on click. A bag update may

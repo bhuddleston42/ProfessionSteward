@@ -1,3 +1,7 @@
+## 0.3.4
+
+- Keep Auctionator cost and profit controls beneath the replacement crafting window and coordinate the reagent shortcut with Mail Steward. Opening a profession for browsing no longer prompts you to choose Next.
+
 ## 0.3.3
 
 - Fixed native profession skill bars covering search and recipe controls in the Forever professions window. The original window restores the bars to their usual layer.

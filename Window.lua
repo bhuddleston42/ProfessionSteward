@@ -335,7 +335,7 @@ detail = function(row)
                 if lineID and name and C_TradeSkillUI and C_TradeSkillUI.OpenTradeSkill
                     and lineID~=182 and lineID~=393 and lineID~=356 then
                     action(("%s   %d / %d"):format(name,rank or 0,cap or 0),function()
-                        message(S.OpenBook(lineID,name))
+                        message(S.OpenBook(lineID,name,true))
                     end)
                 end
             end
@@ -585,6 +585,14 @@ local function nativeContentLevel(host, level)
         level = math.max(level, bar:GetFrameLevel())
     end
     include(host.CraftingPage and host.CraftingPage.RankBar)
+    -- Auctionator parents its cost, profit and search controls to the original
+    -- recipe form, with a fixed level well above the crafting page itself.
+    local priceFrame = AuctionatorCraftingInfoProfessionsFrame
+    if priceFrame and host.CraftingPage and priceFrame:GetParent()==host.CraftingPage.SchematicForm then
+        include(priceFrame)
+        include(priceFrame.SearchButton)
+        include(priceFrame.CustomQuantity)
+    end
     local content = host.BookPage and host.BookPage.ProfessionsContentFrame
     if content then
         for _, key in ipairs({"PrimaryProfession1","PrimaryProfession2","SecondaryProfession1","SecondaryProfession2","SecondaryProfession3"}) do
@@ -599,7 +607,16 @@ local function build(host)
     local body=CreateFrame("Frame","ProfessionStewardPage",host)
     V.body=body
     body:Hide()
-    body:SetScript("OnHide",restoreRankBars)
+    local function visibilityChanged()
+        if EventRegistry and EventRegistry.TriggerEvent then
+            EventRegistry:TriggerEvent("ProfessionSteward.VisibilityChanged")
+        end
+    end
+    body:SetScript("OnShow",visibilityChanged)
+    body:SetScript("OnHide",function()
+        restoreRankBars()
+        visibilityChanged()
+    end)
     body:EnableMouse(true)
     body:EnableMouseWheel(true)
     local fill=body:CreateTexture(nil,"BACKGROUND")
