@@ -348,7 +348,7 @@ end
 local function fork(state)
     local missing={}
     for id,row in pairs(state.missing) do missing[id]=copyMap(row) end
-    return { stock=copyMap(state.stock), alts=copyMap(state.alts), missing=missing,
+    return { stock=copyMap(state.stock), made=copyMap(state.made), bagUsed=copyMap(state.bagUsed), alts=copyMap(state.alts), missing=missing,
         steps=copyMap(state.steps), issues=copyMap(state.issues) }
 end
 
@@ -379,12 +379,18 @@ local function prices(ctx,state)
     return total,purchase
 end
 
-local function build(recipe,count,ctx,useBags,useAlts)
-    local state={stock={},alts={},missing={},steps={},issues={}}
+local function build(recipe,count,ctx,useBags,useAlts,pool)
+    local state={stock=copyMap(pool and pool.stock or {}),made=copyMap(pool and pool.made or {}),
+        bagUsed={},alts=copyMap(pool and pool.alts or {}),missing={},steps={},issues={}}
     local ancestors={}
     local craft
     local function need(id,n)
-        n=n-take(state.stock,id,useBags and held(ctx,id,"bag") or 0,n)
+        n=n-take(state.made,id,0,n)
+        if n<=0 then return end
+        local carried=useBags and held(ctx,id,"bag") or 0
+        local used=take(state.stock,id,carried,n)
+        if used>0 then state.bagUsed[id]=(state.bagUsed[id] or 0)+used end
+        n=n-used
         if useAlts and n>0 then
             local supplied=take(state.alts,id,held(ctx,id,"alt"),n)
             if supplied>0 then shortage(state,id,supplied,true); n=n-supplied end
@@ -404,7 +410,7 @@ local function build(recipe,count,ctx,useBags,useAlts)
             if #candidates>1 then state=fork(initial) end
             local crafts=math.ceil(n/maker.yield)
             craft(maker,crafts)
-            state.stock[id]=state.stock[id]+crafts*maker.yield-n
+            state.made[id]=state.made[id]+crafts*maker.yield-n
             if #candidates>1 then
                 local total,cost=prices(ctx,state)
                 total,cost=total or math.huge,cost or math.huge
@@ -460,7 +466,10 @@ local function build(recipe,count,ctx,useBags,useAlts)
 
     local total,purchase=prices(ctx,state)
     if #state.issues>0 then total=nil;purchase=nil end
-    return {steps=steps,missing=missing,issues=state.issues,cost=total,purchaseCost=purchase}
+    if pool and #state.issues==0 then
+        pool.stock,pool.alts,pool.made=state.stock,state.alts,state.made
+    end
+    return {steps=steps,missing=missing,issues=state.issues,cost=total,purchaseCost=purchase,bagUsed=state.bagUsed}
 end
 
 function S.Plan(recipe,count,useAlts,rows)
@@ -468,6 +477,19 @@ function S.Plan(recipe,count,useAlts,rows)
         return {steps={},missing={},issues={"Choose a recipe and 1–999 crafts."}}
     end
     return build(recipe,count,context(rows or S.Recipes(),useAlts),true,useAlts)
+end
+
+-- A project portfolio spends each held unit once. Training outputs can supply a
+-- later stage; items being made for a fixed project belong to that project.
+function S.ProjectMaterialPlanner(rows)
+    local ctx,pool=context(rows,true),{stock={},alts={},made={}}
+    return function(recipe,count,useAlts,training)
+        local plan=build(recipe,count,ctx,true,useAlts,pool)
+        if training and recipe.itemID and #plan.issues==0 then
+            pool.made[recipe.itemID]=(pool.made[recipe.itemID] or 0)+count*(recipe.yield or 1)
+        end
+        return plan
+    end
 end
 
 -- The native color wins over stale database thresholds. Intermediate colors

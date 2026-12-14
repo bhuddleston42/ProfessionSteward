@@ -109,12 +109,22 @@ local function setRows()
         end
         hint = "Choose a recipe to start crafting."
     elseif V.tab == "Skill up" then
-        local training, why = S.Training(nil, nil, V.fast)
-        for _, entry in ipairs(training) do
-            local r = entry.recipe
-            add(r.spellID, r.name, r.profession .. " · " .. money(entry.expectedOutOfPocket) .. " per skill point", entry, r)
+        V.activeTraining = nil
+        if V.line then
+            for _, goal in ipairs(S.Projects()) do
+                if goal.trainingLine == V.line then V.activeTraining = goal; break end
+            end
+            if not V.activeTraining then
+                V.recipeRows = S.Recipes()
+                for _, entry in ipairs(S.Training(V.line,V.recipeRows,V.fast)) do
+                    local r = entry.recipe
+                    if r.line == V.line and r.known and r.cap and r.itemID and not r.manual then
+                        add(r.spellID,r.name,r.profession,entry,r)
+                        break
+                    end
+                end
+            end
         end
-        hint = type(why) == "string" and why or "Open a profession below its current skill cap to see skill-up recipes."
     else
         local advice, why
         if V.altTraining then advice, why = S.AltReadiness(S.Recipes(true))
@@ -308,10 +318,51 @@ local function projectBody(row)
     if V.optionsGoal == goal then
         action(useAlts and "Use alt stock first: On" or "Use alt stock first: Off", function()
             goal.preferAltStock = not useAlts
+            S.MaterialPlansChanged()
             detail(row)
         end)
         action(goal.trainingLine and "Stop training" or "Stop tracking this recipe", function() S.RemoveProject(goal); V.optionsGoal=nil; V.historyGoal=nil; V.selected = nil; V.cached = nil; redraw() end)
     end
+end
+
+local function skillBody(row)
+    local active = V.activeTraining
+    if active then
+        line(active.name,true,pale)
+        local rank = S.CurrentSkill(active.trainingLine)
+        if rank then line(("Skill %d / %d"):format(rank,active.targetRank),false,muted) end
+        action("Continue " .. active.profession .. " training",function() changeTab("In Progress",active) end,true)
+        return
+    end
+    if not row then
+        if not V.line then
+            line("Open a profession to plan its training.")
+        else
+            local rank, cap = S.CurrentSkill(V.line)
+            line(rank and cap and rank>=cap and "Learn the next profession rank to continue."
+                or "No known recipe can raise this profession right now.")
+        end
+        return
+    end
+    local r = row.recipe
+    line(r.profession .. " training",true,pale)
+    local rank, cap = S.CurrentSkill(r.line)
+    local target = tonumber(V.qty:GetText())
+    if not (rank and cap and target and target>rank and target<=cap and target==math.floor(target)) then
+        line("Choose a target above your current skill and within your trained rank.")
+        return
+    end
+    local _, _, stage = S.TrainingAttempt({
+        trainingLine=r.line, targetRank=target, fast=V.fast, spellID=r.spellID
+    },V.recipeRows,true)
+    if not stage then line("No skill-up plan is available for that target."); return end
+    line(("Skill %d → %d"):format(rank,target),false,muted)
+    line(("First step · Reach skill %d"):format(stage.to),true,pale)
+    line(("About %d craft%s of %s"):format(stage.count,stage.count==1 and "" or "s",stage.recipe.name))
+    action("Start " .. r.profession .. " training",function()
+        local goal = S.StartTraining(r,V.fast,target)
+        if goal then changeTab("In Progress",goal) end
+    end,true)
 end
 
 detail = function(row)
@@ -327,6 +378,8 @@ detail = function(row)
         else
             action("Browse recipes",function() changeTab("Craft") end,true)
         end
+    elseif V.tab == "Skill up" then
+        skillBody(row)
     elseif not row then
         line(V.query ~= "" and "No matching results." or (V.hint or "No current recommendations."))
         if V.tab=="Craft" and V.query=="" and GetProfessions and GetProfessionInfo then
@@ -392,23 +445,6 @@ detail = function(row)
                 local name = reagent.name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(reagent.itemID))
                 line(reagent.count .. " × " .. (name or ("Item " .. reagent.itemID)))
             end
-        elseif V.tab == "Skill up" then
-            line(r.profession .. " · " .. math.floor(entry.chance * 100 + .5) .. "% estimated chance per craft")
-            local training
-            for _,g in ipairs(S.Projects()) do if g.trainingLine == r.line then training=g; break end end
-            if training then
-                V.qty:Hide(); V.qtyLabel:Hide()
-                action("Continue " .. r.profession .. " training",function() changeTab("In Progress",training) end,true)
-                line("Current training target · Skill " .. training.targetRank,false,muted)
-            elseif r.cap and r.itemID and not r.manual then
-                action("Start " .. r.profession .. " training", function()
-                    local goal = S.StartTraining(r, V.fast,tonumber(V.qty:GetText()) or 0)
-                    if goal then changeTab("In Progress", goal) else message("Choose a target above your current skill, up to " .. r.cap .. ", and finish any active batch.") end
-                end,true)
-            end
-            line("Materials per craft: " .. money(entry.cost))
-            line("Estimated value per skill point: " .. money(entry.expectedCost))
-            line("Estimated purchases per point after carried and eligible alt stock: " .. money(entry.expectedOutOfPocket))
         else
             line(entry.detail)
         end
@@ -435,7 +471,7 @@ local function layout(focus, w, h)
     V.pageSize = math.max(1,math.min(MAX_ROWS,math.floor(rowSpace/40)))
     local pagerTop = listTop+V.pageSize*40+3
     local left = (focus or narrow) and 15 or listWidth+30
-    local top = focus and 84 or (narrow and pagerTop+33 or listTop-5)
+    local top = focus == "training" and 112 or focus and 84 or (narrow and pagerTop+33 or listTop-5)
     V.detailWidth = math.max(1,w-left-14-10-29-7)
     V.frame:SetSize(w,h)
     place(V.surface,left,top)
@@ -461,6 +497,12 @@ local function layout(focus, w, h)
     place(V.qtyLabel,toolbar and 148 or 367,toolbar and 120 or 89)
     V.qtyLabel:SetWidth(toolbar and countX-150 or 90)
     place(V.qty,countX,toolbar and 114 or 82)
+    if focus == "training" then
+        place(V.filter,15,82)
+        place(V.qtyLabel,128,89)
+        V.qtyLabel:SetWidth(90)
+        place(V.qty,220,82)
+    end
     for i,row in ipairs(V.rows) do
         row:SetWidth(listWidth)
         place(row,15,listTop+(i-1)*40)
@@ -483,7 +525,8 @@ redraw = function()
     if not V.frame or not V.frame:IsShown() then return end
     setRows()
     -- A lone project is a task in progress. Keep its steps together without an empty browser column.
-    local focus = V.tab=="In Progress" and #V.cached<=1 and V.query==""
+    local focus = V.tab=="Skill up" and "training"
+        or (V.tab=="In Progress" and #V.cached<=1 and V.query=="" and "project")
     local w,h=V.body:GetWidth(),V.body:GetHeight()
     if w<=0 or h<=0 then return end
     if focus~=V.focus or w~=V.width or h~=V.height then
@@ -535,7 +578,7 @@ redraw = function()
     A.Enable(V.next,V.page < pages)
     V.pager:SetText(V.page .. " / " .. pages)
     V.prev:SetShown(not focus and pages>1); V.next:SetShown(not focus and pages>1); V.pager:SetShown(not focus and pages>1)
-    V.filter:SetShown(V.tab == "Craft" or V.tab == "Skill up" or V.tab == "Help alts")
+    V.filter:SetShown(V.tab == "Craft" or (V.tab == "Skill up" and selected ~= nil) or V.tab == "Help alts")
     V.filter:SetWidth(V.tab=="Help alts" and 126 or 100)
     if V.tab == "Skill up" then V.filter:SetText(V.fast and "Fewest crafts" or "Lowest spend")
     elseif V.tab=="Help alts" then V.filter:SetText(V.altTraining and "Who needs crafts?" or "Who can train?")
@@ -679,7 +722,7 @@ local function build(host)
     V.qty:SetText("1")
     V.qty:SetScript("OnEnterPressed", V.qty.ClearFocus)
     V.qty:SetScript("OnTextChanged",function(_,user)
-        if user and V.tab=="Craft" then detail(V.selectedRow) end
+        if user and (V.tab=="Craft" or V.tab=="Skill up") then detail(V.selectedRow) end
     end)
     V.qty:SetScript("OnEscapePressed", V.qty.ClearFocus)
     local refresh = button(f, "Refresh", 80, function() V.review = nil; V.cached = nil; message(""); redraw() end)
@@ -840,8 +883,8 @@ attachProfession=function()
         ts.GetBaseProfessionInfo and ts.GetBaseProfessionInfo()
     local lineID=info and (info.professionID or info.skillLineID or info.parentProfessionID)
     if lineID==1850 then lineID=186 end
-    if V.line~=lineID and V.tab=="Craft" then
-        V.selected,V.query,V.page=nil,"",1
+    if V.line~=lineID and (V.tab=="Craft" or V.tab=="Skill up") then
+        V.selected,V.query,V.page,V.qtyFor=nil,"",1,nil
         V.search:SetText("")
     end
     V.line=lineID

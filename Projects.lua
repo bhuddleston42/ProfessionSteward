@@ -1,5 +1,14 @@
 local _, S = ...
 
+local materialListeners = {}
+function S.OnMaterialPlansChanged(callback)
+    materialListeners[callback] = true
+end
+
+function S.MaterialPlansChanged()
+    for callback in pairs(materialListeners) do callback() end
+end
+
 -- Each entry is a number of successful crafts, independent of the recipe's yield.
 -- Intermediate progress comes from the next inventory read.
 function S.Projects()
@@ -14,19 +23,25 @@ function S.AddProject(recipe, count, recipient)
     for _, goal in ipairs(projects) do
         if not goal.trainingLine and goal.spellID == recipe.spellID and goal.recipientGUID == (recipient and recipient.guid) then
             goal.count = math.min(999, goal.count + count)
+            S.MaterialPlansChanged()
             return goal
         end
     end
     local goal = { spellID = recipe.spellID, name = recipe.name, count = count,
         recipientGUID = recipient and recipient.guid, recipientName = recipient and recipient.name }
     projects[#projects + 1] = goal
+    S.MaterialPlansChanged()
     return goal
 end
 
 function S.RemoveProject(goal)
     if S.RunningTraining(goal) then S.StopTrainingBatch() end
     for i, entry in ipairs(S.Projects()) do
-        if entry == goal then table.remove(S.Projects(), i); return true end
+        if entry == goal then
+            table.remove(S.Projects(), i)
+            S.MaterialPlansChanged()
+            return true
+        end
     end
 end
 
@@ -51,7 +66,7 @@ function S.RecordCraft(unit, cast, spellID)
         requested = requested - 1
         if requested <= 0 or target.count <= 0 then activeGoal = nil end
     end
-    if target.count <= 0 then S.RemoveProject(target) end
+    if target.count <= 0 then S.RemoveProject(target) else S.MaterialPlansChanged() end
     return target
 end
 

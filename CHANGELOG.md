@@ -1,3 +1,7 @@
+## 0.4.0
+
+- Skill up focuses on the selected profession. Active training projects share reagent quantities with Bag Steward so immediate crafts and later steps can be planned across characters.
+
 ## 0.3.4
 
 - Keep Auctionator cost and profit controls beneath the replacement crafting window and coordinate the reagent shortcut with Mail Steward. Opening a profession for browsing no longer prompts you to choose Next.
