@@ -1,4 +1,4 @@
-local _, S = ...
+local addonName, S = ...
 
 local materialListeners = {}
 function S.OnMaterialPlansChanged(callback)
@@ -34,7 +34,9 @@ function S.AddProject(recipe, count, recipient)
     return goal
 end
 
+local lastCast, batch
 function S.RemoveProject(goal)
+    if batch and batch.goal == goal then batch = nil end
     if S.RunningTraining(goal) then S.StopTrainingBatch() end
     for i, entry in ipairs(S.Projects()) do
         if entry == goal then
@@ -45,7 +47,64 @@ function S.RemoveProject(goal)
     end
 end
 
-local lastCast, activeGoal, requested
+function S.CraftStarted(unit, cast, spellID)
+    if unit ~= "player" or (issecretvalue and (issecretvalue(cast) or issecretvalue(spellID))) then return end
+    -- A repeat can reuse the last cast token. Deduplicate within one cast only.
+    lastCast = nil
+    S.TrainingCastStarted(unit,cast,spellID)
+end
+
+local function startBatch(goal, recipe, count)
+    local inputs = {}
+    for _,m in ipairs(recipe.reagents) do
+        local input = inputs[m.itemID] or {before=S.CarriedCount(m.itemID), perCraft=0}
+        input.perCraft = input.perCraft + m.count
+        inputs[m.itemID] = input
+    end
+    return {goal=goal, recipe=recipe, count=count, inputs=inputs, before=S.CarriedCount(recipe.itemID),
+        successes=0, credited=0}
+end
+
+local function credit(goal, count)
+    goal.count = math.max(0,goal.count-count)
+    if goal.count == 0 then S.RemoveProject(goal) else S.MaterialPlansChanged() end
+    return goal
+end
+
+local function creditBatch(done)
+    local run = batch
+    local delta = done-run.credited
+    if delta <= 0 then return end
+    run.credited = done
+    if done >= run.count or delta >= run.goal.count then batch = nil end
+    return credit(run.goal,delta)
+end
+
+-- A repeated craft can deliver several sets of products in one bag refresh.
+-- Require a matching cast plus both output growth and consumption of every
+-- fixed input. Never count items owned before this click or a mail delivery.
+function S.ReconcileBatch()
+    local run = batch
+    if not run or run.successes == 0 or not next(run.inputs) then return end
+    local gained = S.CarriedCount(run.recipe.itemID)-run.before
+    local done = math.min(run.count,math.floor(gained/run.recipe.yield))
+    for id, input in pairs(run.inputs) do
+        done = math.min(done,math.floor((input.before-S.CarriedCount(id))/input.perCraft))
+    end
+    return creditBatch(done)
+end
+
+function S.CancelCraft(unit,cast,spellID)
+    if unit == "player" and batch and not (issecretvalue and issecretvalue(spellID))
+        and batch.recipe.spellID == spellID then batch = nil end
+    S.TrainingInterrupted(unit,cast,spellID)
+end
+
+local dispatching, blocked
+function S.CraftBlocked(addon)
+    if dispatching and addon == addonName then blocked = true end
+end
+
 function S.RecordCraft(unit, cast, spellID)
     if unit ~= "player" or type(spellID) ~= "number" then return end
     if issecretvalue and (issecretvalue(spellID) or issecretvalue(cast)) then return end
@@ -56,18 +115,16 @@ function S.RecordCraft(unit, cast, spellID)
     for _, goal in ipairs(S.Projects()) do
         if not goal.trainingLine and goal.spellID == spellID then
             target = target or goal
-            if activeGoal == goal then target = goal; break end
+            if batch and batch.goal == goal then target = goal; break end
         end
     end
     if not target then return end
     lastCast = cast
-    target.count = target.count - 1
-    if target == activeGoal then
-        requested = requested - 1
-        if requested <= 0 or target.count <= 0 then activeGoal = nil end
+    if batch and target == batch.goal then
+        batch.successes = batch.successes + 1
+        return creditBatch(batch.successes)
     end
-    if target.count <= 0 then S.RemoveProject(target) else S.MaterialPlansChanged() end
-    return target
+    return credit(target,1)
 end
 
 local function professionOpen(ts, recipe)
@@ -84,7 +141,7 @@ local function availableCrafts(step,goal)
     if goal.trainingLine and not (C_TradeSkillUI.StopRecipeRepeat or StopTradeSkillRepeat) then
         available = math.min(1,available)
     end
-    return math.min(step.count,available)
+    return math.min(step.ready,available)
 end
 
 function S.NextStepLabel(step, goal)
@@ -95,6 +152,20 @@ function S.NextStepLabel(step, goal)
     local count = availableCrafts(step,goal)
     if count == 0 then return nil end
     return ("Next: %s × %d"):format(r.name, count), count
+end
+
+-- Stay in the current book while it has work. Only open another profession
+-- if its next craft has all its inputs in the bags.
+function S.NextProjectStep(plan, goal)
+    local other
+    for _,step in ipairs(plan.steps) do
+        if step.ready > 0 and not step.recipe.manual then
+            local label,count = S.NextStepLabel(step,goal)
+            if count then return step,label,count end
+            if label and not other then other = step end
+        end
+    end
+    if other then return other,S.NextStepLabel(other,goal) end
 end
 
 function S.TrainingNeedsBook(goal)
@@ -108,13 +179,13 @@ function S.OpenBook(line, name, browsing)
     local ts = C_TradeSkillUI
     if ts and ts.OpenTradeSkill and line then
         local ok, opened = pcall(ts.OpenTradeSkill, line)
-        if ok and opened ~= false then return browsing and "" or "Choose Next once the profession opens." end
+        if ok and opened ~= false then return "" end
     end
     return "Open " .. (line == 186 and "Smelting" or name) .. " from your spellbook" ..
         (browsing and "." or ", then choose Next.")
 end
 
--- Resolve the first unfinished operation again on click. A bag update may
+-- Resolve the next available operation again on click. A bag update may
 -- have changed it since the player saw the button.
 function S.WorkStep(goal, recipe, selectedID, useAlts)
     local ts = C_TradeSkillUI
@@ -137,7 +208,7 @@ function S.WorkStep(goal, recipe, selectedID, useAlts)
         S.RememberTrainingStep(goal,stage)
     elseif goal.spellID ~= recipe.spellID then return "The crafting steps have changed." end
     local plan = S.Plan(recipe, stage and stage.count or goal.count, useAlts, rows)
-    local step = plan.steps[1]
+    local step = S.NextProjectStep(plan,goal)
     if step and step.recipe.spellID == selectedID then
         local r = step.recipe
         goal.visitedParts = goal.visitedParts or {}
@@ -157,12 +228,15 @@ function S.WorkStep(goal, recipe, selectedID, useAlts)
         if count < 1 then return "Check the materials, tools and crafting station for " .. r.name .. "." end
         if r.manual or not r.itemID then return "Use the profession window to choose reagents or a target for this recipe." end
         if stage then S.BeginTrainingBatch(goal,stage,step,count,rows) end
+        if not stage and selectedID == goal.spellID then batch = startBatch(goal,r,count) end
+        dispatching,blocked = true,false
         local ok, result = pcall(ts.CraftRecipe, r.spellID, count)
-        if not ok or result == false then
-            if stage then S.TrainingInterrupted("player",nil,r.spellID) end
-            return "The game could not start this craft."
+        dispatching = false
+        if blocked or not ok or result == false then
+            S.CancelCraft("player",nil,r.spellID)
+            if blocked then return "WoW blocked this craft. Use the original window to make " .. r.name .. "." end
+            return "The game could not start this craft. Retry the current step."
         end
-        if not stage and selectedID == goal.spellID then activeGoal, requested = goal, count end
         return ("Making %s × %d."):format(r.name,count)
     end
     return "That step is already covered. Review the updated plan."

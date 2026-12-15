@@ -82,7 +82,7 @@ end
 function S.MaterialReview(shortages, useAlts)
     local index = S.MaterialSourceIndex()
     local status = index.status
-    local result = {lines={}, requests={}, shopping={}, open={}, requesterGUID=status.requesterGUID, useAlts=useAlts ~= false}
+    local result = {lines={}, requests={}, shopping={}, open={}, requesterGUID=status.requesterGUID, useAlts=useAlts == true}
     local function add(item, qty, kind, recipient, guid, at)
         local line = {itemID=item.itemID, name=item.name, quantity=qty, kind=kind,
             recipient=recipient, guid=guid, observedAt=at, expected=status.outstanding[item.itemID] or 0}

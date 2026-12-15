@@ -68,7 +68,15 @@ eq(byID(p.missing,2840).count,1,"request alt's intermediate")
 eq(byID(p.missing,2589).count,2,"combined linen shortage")
 eq(byID(p.missing,2589).fromAlts,1,"from eligible alt bags or bank")
 eq(p.purchaseCost,10,"one linen left to buy")
-local t=S.Training("Engineering")
+local localTraining=S.Training("Engineering")
+eq(localTraining[1].outOfPocket,25,"default training uses only carried stock")
+local savedOre,savedLinen=bag[2770],bag[2589]
+bag[2770],bag[2589]=3,2
+local localPlan=S.Plan(mod,1)
+eq(#localPlan.missing,0,"craftable intermediate uses this character's ore even when an alt has finished bars")
+eq(localPlan.steps[1].recipe.spellID,2657,"smelt locally by default")
+bag[2770],bag[2589]=savedOre,savedLinen
+local t=S.Training("Engineering",nil,false,true)
 eq(t[1].recipe.spellID,3926,"cheapest estimated next skill point")
 eq(t[1].cost,35,"replacement cost for raw ingredients")
 eq(t[1].outOfPocket,10,"own and mail-eligible supplies discounted")
@@ -145,4 +153,26 @@ eq(project.steps[1].recipe.spellID,61,"smelting knowledge persisted")
 eq(byID(project.missing,611).count,4,"native-only cross-profession dependency")
 DaylightRecipes={API={major=1,Recipes=function() return data end,Known=function() return {[3934]=true} end}}
 eq(byID(S.Recipes(),3934).known,true,"optional provider can establish current known recipes")
+local sale=row(99,1001,2,{1002,3,1003,1})
+local quotes={[1001]=500,[1002]=200,[1003]=100}
+TSM_API={GetCustomPriceValue=function(source,key)
+    assert(source=="DBMarket" or source=="DBRecent")
+    return quotes[tonumber(key:match("^i:(%d+)$"))]
+end}
+bag[1002],bag[1003]=10,10
+local profit=S.CraftProfit(sale)
+eq(profit.cost,700,"carried stock still has replacement cost")
+eq(profit.net,950,"both units less auction cut")
+eq(profit.profit,250,"per-craft profit")
+quotes[1001]=100
+eq(S.CraftProfit(sale).profit,-510,"loss")
+quotes[1003]=nil
+eq(S.CraftProfit(sale),nil,"unpriced materials do not look free")
+quotes[1003]=100
+DaylightRecipes.API.AHCut=function() return .15 end
+eq(S.CraftProfit(sale).net,170,"configured AH cut")
+C_Item.GetItemInfo=function() return "Test",nil,nil,nil,nil,nil,nil,nil,nil,nil,40,nil,nil,1 end
+eq(S.CraftProfit(sale).net,80,"bound output gets vendor price")
+sale.manual=true
+eq(S.CraftProfit(sale),nil,"no estimate for optional inputs")
 print("Planner regressions passed")

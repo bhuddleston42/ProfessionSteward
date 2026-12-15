@@ -2,6 +2,8 @@
 
 Pick the item you want to make. Profession Steward breaks it into steps, from smelting the ore to crafting the finished piece. Open a profession to browse recipes, see the materials you have and start crafting. **Use original window** takes you back to your usual crafting interface.
 
+The recipe list shows estimated profit when prices are available. In Progress starts with materials this character can make. Turn on **Use alt stock first** if you prefer to request supplies. Use the **X** beside the project to stop tracking or **My orders** to review requests with Mail Steward.
+
 ![Crafting a First Aid Kit with a Linen Bandage step](assets/first-aid-kit.png)
 
 **Skill up** builds a training plan around your current skill and goal. Work through batches and return to **In Progress** to pick up where you left off. When you reach a profession cap, a personal reminder can point you to a trainer who teaches the next rank in the capital you're visiting. You can turn reminders off in **Settings → AddOns → Profession Steward**.
@@ -10,7 +12,7 @@ Pick the item you want to make. Profession Steward breaks it into steps, from sm
 
 ### What's a broker?
 
-A broker puts a small clickable icon on your data bar. Choose **Profession Steward** to open the crafting window. In Ellesmere UI, choose it under **Data Bars → Broker Plugin**. In Daylight, choose it in an **Info Panel → Data Texts** slot. You can also use Broker Warden, Titan Panel or Bazooka.
+A broker puts a small clickable icon on your data bar. Choose **Profession Steward** to open the crafting window. In Ellesmere UI, choose it under **Data Bars → Broker Plugin**. In Daylight, choose it in an **Info Panel → Data Texts** slot. You can also use Broker Steward, Titan Panel or Bazooka.
 
 ### Trainer data
 

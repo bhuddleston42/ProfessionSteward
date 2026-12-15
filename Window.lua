@@ -29,6 +29,13 @@ local function money(n)
     return c .. "c"
 end
 
+local function profitText(estimate)
+    if not estimate then return "Profit unknown" end
+    if estimate.profit<0 then return "|cffff957dLoss " .. money(-estimate.profit) .. "|r" end
+    if estimate.profit==0 then return "Break even" end
+    return "|cff80e9acProfit " .. money(estimate.profit) .. "|r"
+end
+
 local redraw, detail, changeTab
 local function message(text)
     V.status:SetText(text or "")
@@ -168,13 +175,13 @@ local function coveredParts(plan, visited)
     return covered
 end
 
-local function craftSteps(plan,covered,started)
+local function craftSteps(plan,covered,currentStep)
     for i,part in ipairs(covered or {}) do
         line(("%d. %s · Covered"):format(i,part.name),false,muted)
     end
     for i,step in ipairs(plan.steps) do
         local r = step.recipe
-        local current = started and i==1
+        local current = step == currentStep
         line(("%d. %s × %d  ·  %s%s"):format((covered and #covered or 0)+i,r.name,step.count,r.line==186 and "Smelting" or r.profession,current and "  ·  Current" or ""),false,current and mint or pale)
     end
 end
@@ -182,8 +189,14 @@ end
 local function projectBody(row)
     local goal, recipe = row.data, row.recipe
     local stage, rows = nil,V.recipeRows
-    local useAlts = goal.preferAltStock ~= false
-    line(goal.name, true, pale)
+    local useAlts = goal.preferAltStock == true
+    if not goal.trainingLine then
+        local left = ("%d craft%s left"):format(goal.count,goal.count==1 and "" or "s")
+        if recipe and recipe.itemID then
+            left = left .. ("  ·  %d in bags"):format(S.CarriedCount(recipe.itemID))
+        end
+        line(left, false, muted)
+    end
     if goal.trainingLine then
         local progress
         recipe, progress, stage = S.TrainingAttempt(goal,rows)
@@ -231,11 +244,10 @@ local function projectBody(row)
             return
         end
         local plan = S.Plan(recipe, stage and stage.count or goal.count, useAlts,rows)
-        local step = plan.steps[1]
         local covered = coveredParts(plan, goal.visitedParts)
         local run = S.RunningTraining(goal)
-        local nextAction, readyCount
-        if step and recipe.known then nextAction,readyCount=S.NextStepLabel(step,goal) end
+        local step, nextAction, readyCount
+        if recipe.known then step,nextAction,readyCount=S.NextProjectStep(plan,goal) end
         local function reviewMaterials()
             V.review = S.MaterialReview(plan.missing, useAlts)
             V.review.spellID = recipe.spellID
@@ -249,8 +261,10 @@ local function projectBody(row)
             if readyCount and step.recipe.spellID==recipe.spellID then
                 nextAction = ("Make %d now"):format(readyCount)
             end
-        elseif step then
-            line(("Step %d of %d"):format(#covered+1,#covered+#plan.steps),false,muted)
+        elseif step and #plan.steps>1 then
+            for i,part in ipairs(plan.steps) do
+                if part==step then line(("Step %d of %d"):format(#covered+i,#covered+#plan.steps),false,muted) end
+            end
         end
         if run then
             line(("Making %s · %d of %d"):format(run.name,run.done,run.total),false,mint)
@@ -261,7 +275,7 @@ local function projectBody(row)
                 redraw()
                 message(why)
             end,true)
-        elseif step and recipe.known then
+        elseif recipe.known and #plan.steps>0 then
             if #plan.missing>0 then
                 action("Get materials",reviewMaterials,true)
             else
@@ -281,12 +295,25 @@ local function projectBody(row)
             end
         end
         if #plan.steps + #covered > 1 then
-            craftSteps(plan,covered,true)
+            craftSteps(plan,covered,step)
         end
         for _, issue in ipairs(plan.issues or {}) do if type(issue) == "string" then line(issue, false, gold) end end
         if #plan.missing > 0 then
-            for _, m in ipairs(plan.missing) do line(("Need %d × %s"):format(m.count,m.name or ("Item " .. m.itemID)),false,muted) end
-            if nextAction or run or not (step and recipe.known) then action("Get materials",reviewMaterials) end
+            for _,m in ipairs(plan.missing) do
+                local reason = #plan.steps>1 and (" for " .. m.forRecipes) or ""
+                line(("Need %d × %s%s"):format(m.count,m.name or ("Item " .. m.itemID),reason),false,muted)
+            end
+            if nextAction or run or not recipe.known then action("Get materials",reviewMaterials) end
+        end
+        if not goal.trainingLine and V.optionsGoal==goal then
+            local carried={}
+            for id,count in pairs(plan.bagUsed) do
+                local name=C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
+                    or GetItemInfo and GetItemInfo(id) or ("Item " .. id)
+                carried[#carried+1]=("%d × %s"):format(count,name)
+            end
+            table.sort(carried)
+            if #carried>0 then line("Using from bags · " .. table.concat(carried,", "),false,muted) end
         end
     elseif goal.trainingLine then
         V.review=nil
@@ -301,6 +328,13 @@ local function projectBody(row)
         V.optionsGoal = V.optionsGoal ~= goal and goal or nil
         detail(row)
     end)
+    if not goal.trainingLine and recipe and recipe.itemID and S.CarriedCount(recipe.itemID)>=goal.count*recipe.yield then
+        action("Mark complete",function()
+            S.RemoveProject(goal)
+            V.completed,V.selected,V.cached,V.review=goal,nil,nil,nil
+            redraw()
+        end)
+    end
     if stage and V.optionsGoal==goal then
         local following = S.FollowingStep(goal,stage,rows)
         if following then line(("Up next · %s to skill %d"):format(following.recipe.name,following.to),false,muted) end
@@ -321,7 +355,7 @@ local function projectBody(row)
             S.MaterialPlansChanged()
             detail(row)
         end)
-        action(goal.trainingLine and "Stop training" or "Stop tracking this recipe", function() S.RemoveProject(goal); V.optionsGoal=nil; V.historyGoal=nil; V.selected = nil; V.cached = nil; redraw() end)
+
     end
 end
 
@@ -369,6 +403,19 @@ detail = function(row)
     for _, pool in pairs(V.widgets) do for _, w in ipairs(pool) do w:Hide() end end
     V.used, V.y = {}, 1
     V.progressTrack:Hide()
+    local goal = V.tab=="In Progress" and not V.completed and row and row.data
+    V.projectTitle:SetShown(not not goal)
+    V.stopTracking:SetShown(not not goal)
+    V.stopTracking.goal = goal
+    local inset = 9
+    if goal then
+        V.projectTitle:SetWidth(V.detailWidth-20)
+        V.projectTitle:SetText(goal.name)
+        inset = math.max(39,V.projectTitle:GetStringHeight()+18)
+    end
+    V.scroll:ClearAllPoints()
+    V.scroll:SetPoint("TOPLEFT",10,-inset)
+    V.scroll:SetPoint("BOTTOMRIGHT",-29,8)
     if V.completed and V.tab=="In Progress" then
         line("Finished crafting",true,mint)
         line(V.completed.name,true,pale)
@@ -408,12 +455,13 @@ detail = function(row)
                 V.content:SetHeight(V.y)
                 return
             end
-            local plan = S.Plan(r,count,true,V.recipeRows)
-            local multi = #plan.steps > 1
+
             local existing
             for _,g in ipairs(S.Projects()) do
                 if not g.trainingLine and not g.recipientGUID and g.spellID==r.spellID then existing=g; break end
             end
+            local plan = S.Plan(r,count,existing and existing.preferAltStock == true,V.recipeRows)
+            local multi = #plan.steps > 1
             if existing then
                 action("Continue crafting",function() changeTab("In Progress",existing) end,true)
             end
@@ -428,14 +476,29 @@ detail = function(row)
             action(addLabel,function()
                 local n=qty()
                 if not n then return end
+                if not existing then
+                    for _,goal in ipairs(S.Projects()) do
+                        if not goal.trainingLine and goal.spellID==r.spellID and not goal.recipientGUID then
+                            changeTab("In Progress",goal)
+                            return
+                        end
+                    end
+                end
                 if create then
                     local goal=S.AddProject(r,n)
                     if goal then
                         changeTab("In Progress",goal)
-                        message(S.WorkStep(goal,r,r.spellID,true))
+                        message(S.WorkStep(goal,r,r.spellID,goal.preferAltStock == true))
                     end
                 else addGoal(r,n) end
             end,not existing)
+            local estimate = row.estimate
+            if estimate then
+                local sale = estimate.source
+                if estimate.cut then sale = sale .. (" after %g%% fee"):format(100*estimate.cut) end
+                line(profitText(estimate) .. " per craft",false,pale)
+                line(("%s for %d · %s  −  %s materials"):format(sale,r.yield,money(estimate.net),money(estimate.cost)),false,muted)
+            end
             if multi then
                 line("Crafting steps",true)
                 craftSteps(plan)
@@ -480,8 +543,14 @@ local function layout(focus, w, h)
     V.progressTrack:SetWidth(V.detailWidth)
     local titleLeft = V.host == ProfessionsFrame and V.host.PortraitContainer and 58 or 17
     place(V.title,titleLeft,14)
-    V.title:SetWidth(math.max(1,w-titleLeft-168))
-    V.status:SetWidth(w-36)
+    local footerOrders = V.orders and w-titleLeft<445
+    if V.orders then
+        V.orders:ClearAllPoints()
+        if footerOrders then V.orders:SetPoint("BOTTOMRIGHT",-15,7)
+        else V.orders:SetPoint("TOPRIGHT",-168,-8) end
+    end
+    V.title:SetWidth(math.max(1,w-titleLeft-(V.orders and not footerOrders and 265 or 168)))
+    V.status:SetWidth(w-(footerOrders and 132 or 36))
     V.status:ClearAllPoints()
     V.status:SetPoint("BOTTOMLEFT",18,10)
     local tabWidth = math.min(92,math.floor((w-42)/4))
@@ -568,7 +637,14 @@ redraw = function()
             if not icon and r and C_Spell and C_Spell.GetSpellTexture then icon=C_Spell.GetSpellTexture(r.spellID) end
             btn.icon:SetTexture(icon or [[Interface\Icons\INV_Misc_Book_09]])
             btn.title:SetText(row.title)
-            btn.sub:SetText(row.subtitle or "")
+            if V.tab=="Craft" then
+                row.estimate = S.CraftProfit(r)
+                local prefix = r.known and "" or "Unlearned · "
+                if not V.line then prefix = prefix .. r.profession .. " · " end
+                btn.sub:SetText(prefix .. profitText(row.estimate))
+            else
+                btn.sub:SetText(row.subtitle or "")
+            end
             local c = A.accent
             btn.bg:SetColorTexture(c[1],c[2],c[3],selected == row and .16 or .025)
             btn.mark:SetShown(selected == row)
@@ -675,6 +751,17 @@ local function build(host)
         V.body:Hide()
     end)
     native:SetPoint("TOPRIGHT",-15,-8)
+    local mail = MailStewardOrderAPI
+    if mail and mail.ShowMyOrders then
+        V.orders = button(f,"My orders",90,mail.ShowMyOrders)
+        if mail.OnOrdersChanged then
+            mail.OnOrdersChanged(function()
+                S.MaterialPlansChanged()
+                V.review,V.cached=nil,nil
+                if V.body:IsVisible() then redraw() end
+            end)
+        end
+    end
     V.tabs = {}
     local x = 15
     for _, name in ipairs(tabs) do
@@ -769,7 +856,28 @@ local function build(host)
     surface:SetPoint("TOPLEFT", 337, -112); surface:SetPoint("BOTTOMRIGHT", -14, 42)
     A.Panel(surface,false)
     V.scroll = CreateFrame("ScrollFrame", "ProfessionStewardDetailScroll", surface, "UIPanelScrollFrameTemplate")
-    V.scroll:SetPoint("TOPLEFT", 10, -9); V.scroll:SetPoint("BOTTOMRIGHT", -29, 8)
+    V.projectTitle = label(surface,"GameFontNormalLarge","",13,-11,360,pale)
+    V.projectTitle:SetWordWrap(true)
+    V.stopTracking = button(surface,"×",26,function(self)
+        local goal = self.goal
+        if not goal or goal~=V.selected or not S.RemoveProject(goal) then return end
+        V.optionsGoal,V.historyGoal,V.review,V.selected,V.cached=nil,nil,nil,nil,nil
+        V.scroll:SetVerticalScroll(0)
+        redraw()
+        message("Stopped tracking " .. goal.name .. ".")
+    end)
+    V.stopTracking:SetPoint("TOPRIGHT",-8,-6)
+    V.stopTracking:HookScript("OnEnter",function(self)
+        if not self.goal then return end
+        GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+        GameTooltip:SetText("Stop tracking " .. self.goal.name)
+        GameTooltip:Show()
+    end)
+    local function hideTip(self)
+        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end
+    V.stopTracking:HookScript("OnLeave",hideTip)
+    V.stopTracking:HookScript("OnHide",hideTip)
     V.content = CreateFrame("Frame", nil, V.scroll)
     V.content:SetSize(438, 1)
     V.scroll:SetScrollChild(V.content)
@@ -896,6 +1004,7 @@ end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("ADDON_LOADED")
+events:RegisterEvent("ADDON_ACTION_BLOCKED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("BAG_UPDATE_DELAYED")
 events:RegisterEvent("TRADE_SKILL_LIST_UPDATE")
@@ -910,6 +1019,7 @@ events:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED","player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_FAILED","player")
 local refreshPending = false
 events:SetScript("OnEvent", function(_, event, ...)
+    if event=="ADDON_ACTION_BLOCKED" then S.CraftBlocked(...); return end
     if event == "ADDON_LOADED" then
         if (...) ~= addonName then return end
         events:UnregisterEvent("ADDON_LOADED")
@@ -939,12 +1049,17 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
     end
     if event == "SKILL_LINES_CHANGED" then S.CheckTrainingBatch() end
-    if event == "UNIT_SPELLCAST_START" then S.TrainingCastStarted(...); return end
+    if event == "UNIT_SPELLCAST_START" then S.CraftStarted(...); return end
     if event == "TRADE_SKILL_CLOSE" then S.StopTrainingBatch() end
-    if event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED" then S.TrainingInterrupted(...) end
+    if event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED" then S.CancelCraft(...) end
+    local target
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
-        local target = S.RecordCraft(...)
+        target = S.RecordCraft(...)
         if not target then return end
+    elseif event == "BAG_UPDATE_DELAYED" then
+        target = S.ReconcileBatch()
+    end
+    if target then
         if target.count == 0 and V.status then
             if V.tab=="In Progress" and V.selected==target then
                 V.completed, V.selected=target,nil

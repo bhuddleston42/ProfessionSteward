@@ -3,7 +3,7 @@ local running, finishing
 
 local function candidates(goal,rows)
     local entries={}
-    for _, entry in ipairs(S.Training(goal.trainingLine,rows,goal.fast,goal.preferAltStock ~= false)) do
+    for _, entry in ipairs(S.Training(goal.trainingLine,rows,goal.fast,goal.preferAltStock == true)) do
         local r = entry.recipe
         if r.line == goal.trainingLine and r.known and r.itemID and not r.manual then
             entries[#entries+1]=entry
@@ -135,7 +135,7 @@ local function collectDemand(includeLater,previous)
         local key=goal.trainingLine and ("training:"..goal.trainingLine)
             or ("craft:"..tostring(goal.spellID)..":"..tostring(goal.recipientGUID or ""))
         local entry={name=goal.name,line=goal.trainingLine,target=goal.targetRank or goal.count,
-            fast=goal.fast,preferAltStock=goal.preferAltStock,stages={}}
+            fast=goal.fast,preferAltStock=goal.preferAltStock==true,stages={}}
         local complete
         if goal.trainingLine then
             local rank=S.CurrentSkill(goal.trainingLine)
@@ -164,7 +164,7 @@ local function collectDemand(includeLater,previous)
     while #work>0 do
         local later={}
         for _,w in ipairs(work) do
-            local plan=planMaterials(w.recipe,w.count,w.goal.preferAltStock~=false,w.goal.trainingLine)
+            local plan=planMaterials(w.recipe,w.count,w.goal.preferAltStock==true,w.goal.trainingLine)
             local part={recipe=w.recipe.name,to=w.stage and w.stage.to,materials={}}
             for id,n in pairs(plan.bagUsed or {}) do
                 part.materials[id]={have=n,need=n,shortfall=0}
@@ -279,7 +279,7 @@ function S.BeginTrainingBatch(goal,stage,step,count,rows)
     local following = S.FollowingStep(goal,stage,rows)
     local keep = 0
     if following and following.recipe.spellID ~= step.recipe.spellID then
-        local nextPlan = S.Plan(following.recipe,following.count,goal.preferAltStock ~= false,rows)
+        local nextPlan = S.Plan(following.recipe,following.count,goal.preferAltStock == true,rows)
         for _, dependency in ipairs(nextPlan.steps) do
             if dependency.recipe.spellID == step.recipe.spellID then keep = math.min(count,dependency.count); break end
         end

@@ -300,13 +300,17 @@ local function context(rows,useAlts)
     return ctx
 end
 
+function S.CarriedCount(id)
+    local count = C_Item and C_Item.GetItemCount or GetItemCount
+    return count and count(id,false,false,false) or 0
+end
+
 local function held(ctx,id,kind)
     local cache = ctx[kind]
     if cache[id] == nil then
         local n = 0
         if kind == "bag" then
-            local count = C_Item and C_Item.GetItemCount or GetItemCount
-            n = count and count(id,false,false,false) or 0
+            n = S.CarriedCount(id)
         elseif ctx.sources then
             -- The source index subtracts reservations. An intermediate already on
             -- order for this requester still satisfies this part of the shopping plan.
@@ -337,6 +341,56 @@ local function quote(ctx,id,n)
         prices[n] = cost or false
     end
     return prices[n] or nil
+end
+
+-- Price one craft at replacement cost, independent of carried and ordered stock.
+local function price(fn,...)
+    local n = read(fn,...)
+    if type(n)=="number" and n>0 and n<1e13 then return n end
+end
+
+local function marketPrice(api,id)
+    local value = price(api and api.Price,id)
+    if value then return value,"AH" end
+    local tsm = TSM_API and TSM_API.GetCustomPriceValue
+    value = price(tsm,"DBMarket","i:"..id) or price(tsm,"DBRecent","i:"..id)
+    if value then return value,"TSM" end
+    local auction = Auctionator and Auctionator.API and Auctionator.API.v1
+    return price(auction and auction.GetAuctionPriceByItemID,"ProfessionSteward",id),"Auctionator"
+end
+
+function S.CraftProfit(recipe)
+    if recipe.manual or not recipe.itemID or #recipe.reagents==0 then return end
+    local api = provider()
+    local cost = 0
+    for _,m in ipairs(recipe.reagents) do
+        local amount = price(api and api.BuyCost,m.itemID,m.count)
+        if not amount then
+            local unit = price(api and api.Unit,m.itemID) or marketPrice(api,m.itemID)
+            if not unit then return end
+            amount = unit*m.count
+        end
+        cost = cost+amount
+    end
+    local getter = C_Item and C_Item.GetItemInfo or GetItemInfo
+    local vendor,bind
+    if getter then
+        local _,_,_,_,_,_,_,_,_,_,sell,_,_,binding = getter(recipe.itemID)
+        vendor,bind = sell,binding
+    end
+    local net,source,cut
+    if bind~=1 and bind~=4 then
+        local unit
+        unit,source = marketPrice(api,recipe.itemID)
+        cut = read(api and api.AHCut) or 0.05
+        if unit then net = math.floor(unit*recipe.yield*(1-cut)+0.5) end
+    end
+    if vendor and vendor>0 and vendor*recipe.yield>(net or 0) then
+        net,source,cut = vendor*recipe.yield,"Vendor",nil
+    end
+    if not net then return end
+    cost = math.ceil(cost)
+    return {profit=net-cost,cost=cost,net=net,source=source,cut=cut}
 end
 
 local function copyMap(map)
@@ -476,7 +530,28 @@ function S.Plan(recipe,count,useAlts,rows)
     if not recipe or type(count)~="number" or count~=math.floor(count) or count<1 or count>999 then
         return {steps={},missing={},issues={"Choose a recipe and 1–999 crafts."}}
     end
-    return build(recipe,count,context(rows or S.Recipes(),useAlts),true,useAlts)
+    local ctx=context(rows or S.Recipes(),useAlts)
+    local plan=build(recipe,count,ctx,true,useAlts)
+    -- Evaluate each possible next click against the same physical bags. A later
+    -- branch can run even when an earlier branch lacks an ingredient.
+    local consumers={}
+    for _,step in ipairs(plan.steps) do
+        local required={}
+        for _,m in ipairs(step.recipe.reagents) do
+            required[m.itemID]=(required[m.itemID] or 0)+m.count
+        end
+        step.ready=step.count
+        for id,amount in pairs(required) do
+            step.ready=math.min(step.ready,math.floor(held(ctx,id,"bag")/amount))
+            local list=consumers[id] or {}
+            list[#list+1]=step.recipe.name
+            consumers[id]=list
+        end
+    end
+    for _,m in ipairs(plan.missing) do
+        m.forRecipes=table.concat(consumers[m.itemID] or {},", ")
+    end
+    return plan
 end
 
 -- A project portfolio spends each held unit once. Training outputs can supply a
@@ -540,7 +615,7 @@ end
 
 function S.Training(profession,rows,fast,useAlts)
     rows=rows or S.Recipes()
-    useAlts = useAlts ~= false
+    useAlts = useAlts == true
     local ctx,out=context(rows,useAlts),{}
     for _,r in ipairs(rows) do
         local p = chance(r,r.skill,r.live)

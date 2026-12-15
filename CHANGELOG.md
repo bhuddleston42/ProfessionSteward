@@ -1,3 +1,7 @@
+## 0.5.0
+
+- Craft with your own materials first. Track remaining crafts across batches and profession changes, compare estimated profit and use the X to stop tracking. Review requests in My orders with Mail Steward.
+
 ## 0.4.0
 
 - Skill up focuses on the selected profession. Active training projects share reagent quantities with Bag Steward so immediate crafts and later steps can be planned across characters.
