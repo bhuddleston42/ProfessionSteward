@@ -17,3 +17,9 @@ A broker puts a small clickable icon on your data bar. Choose **Profession Stewa
 ### Trainer data
 
 The capital trainer lookup uses rank information from SkillUpForever and NPC locations from the What's Training? Recipe Sources data for Forever.
+
+## Named settings profiles
+
+Open **Profiles** to save trainer reminders. Each character starts with a separate profile. Choose a profile under **Current profile** to share future edits. **Copy from** replaces the active settings once. Use **Save as** first if you want a separate copy. Switching profiles takes effect in game.
+
+Only trainer reminders transfer. Projects, orders and recipe progress stay here.

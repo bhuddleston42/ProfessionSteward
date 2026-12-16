@@ -256,8 +256,13 @@ local function projectBody(row)
         end
         if stage then
             local number = #(goal.finishedSteps or {})+1
-            line(("Step %d · Reach skill %d"):format(number,stage.to),true)
-            line(("About %d craft%s of %s"):format(stage.count,stage.count==1 and "" or "s",recipe.name))
+            if stage.limited then
+                line(("Step %d · %s"):format(number,recipe.name),true)
+                line("Use materials on hand, then check the next skill-up.")
+            else
+                line(("Step %d · Reach skill %d"):format(number,stage.to),true)
+                line(("About %d craft%s of %s"):format(stage.count,stage.count==1 and "" or "s",recipe.name))
+            end
             if readyCount and step.recipe.spellID==recipe.spellID then
                 nextAction = ("Make %d now"):format(readyCount)
             end
@@ -391,8 +396,13 @@ local function skillBody(row)
     },V.recipeRows,true)
     if not stage then line("No skill-up plan is available for that target."); return end
     line(("Skill %d → %d"):format(rank,target),false,muted)
-    line(("First step · Reach skill %d"):format(stage.to),true,pale)
-    line(("About %d craft%s of %s"):format(stage.count,stage.count==1 and "" or "s",stage.recipe.name))
+    if stage.limited then
+        line(("Make %d now · %s"):format(stage.count,stage.recipe.name),true,pale)
+        line("The next recipe depends on your skill and remaining materials.")
+    else
+        line(("First step · Reach skill %d"):format(stage.to),true,pale)
+        line(("About %d craft%s of %s"):format(stage.count,stage.count==1 and "" or "s",stage.recipe.name))
+    end
     action("Start " .. r.profession .. " training",function()
         local goal = S.StartTraining(r,V.fast,target)
         if goal then changeTab("In Progress",goal) end
@@ -907,6 +917,11 @@ local function register()
         open:SetPoint("TOPLEFT", 16, -53)
         local toggle = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
         toggle:SetPoint("TOPLEFT", 16, -88)
+        S.reminderToggle = toggle
+        if S.ShowProfiles then
+            local profiles=button(page,"Profiles",110,S.ShowProfiles)
+            profiles:SetPoint("TOPLEFT",190,-53)
+        end
         label(page, "GameFontHighlight", "Show a trainer reminder when a profession is capped in a capital", 50, -98, 470, pale)
         toggle:SetScript("OnShow", function(self) self:SetChecked(S.TrainerRemindersEnabled()) end)
         toggle:SetScript("OnClick", function(self) S.SetTrainerReminders(self:GetChecked() == true) end)
@@ -921,6 +936,7 @@ local function register()
             if category and Settings.OpenToCategory then
                 buttons[#buttons+1] = {text="Reminder settings", onClick=function() Settings.OpenToCategory(category:GetID()) end}
             end
+            if S.ShowProfiles then buttons[#buttons+1]={text="Profiles",onClick=S.ShowProfiles} end
             doc:Buttons(buttons)
         end)
     end

@@ -99,7 +99,28 @@ function S.TrainingAttempt(goal,rows,readOnly)
         end
         end
     end
+    -- A saved milestone describes the previous plan, not a recipe lock.
+    -- Keep a supplied subcraft chain intact. Otherwise use the best available
+    -- skill-up before requesting materials for a recipe we can no longer make.
+    local stocked
+    if not goal.fast and not goal.preferAltStock then
+        local current
+        for _,entry in ipairs(entries) do
+            if entry.recipe.spellID==preferred then current=entry end
+            if not stocked and (entry.onHand or 0)>0 then stocked=entry end
+        end
+        if current and current.supplied then
+            stocked=(current.onHand or 0)>0 and current or nil
+        elseif stocked then
+            preferred,milestone=stocked.recipe.spellID,nil
+        end
+    end
     local stage=forecast(entries,rank,math.min(cap,goal.targetRank),goal.fast,preferred,milestone)
+    if stage and stocked and stage.recipe==stocked.recipe and stocked.onHand<stage.count then
+        -- A partial batch has no reliable end rank. Re-evaluate after it
+        -- finishes before projecting more purchases or reserving materials.
+        stage.count,stage.limited=stocked.onHand,true
+    end
     if not stage then return nil,progress .. " · Open the profession to check its recipes or learn another skill-up." end
     -- Older saved goals recorded a completed step for each landmark, including
     -- steps still being worked on with the same recipe.
@@ -113,7 +134,7 @@ function S.TrainingAttempt(goal,rows,readOnly)
 end
 
 function S.FollowingStep(goal,stage)
-    if stage.to<stage.target then return forecast(stage.entries,stage.to,stage.target,goal.fast) end
+    if not stage.limited and stage.to<stage.target then return forecast(stage.entries,stage.to,stage.target,goal.fast) end
 end
 
 -- Publish the very same stages shown in In Progress. Spend the shared inventory
@@ -181,6 +202,7 @@ local function collectDemand(includeLater,previous)
                 if result.bagCounts[id]==nil and counter then result.bagCounts[id]=counter(id,false,false,false) end
             end
             w.entry.stages[#w.entry.stages+1]=part
+            if w.stage and w.stage.limited then w.entry.partial=true end
             if includeLater and w.stage and w.stage.to<w.stage.target then
                 local following=S.FollowingStep(w.goal,w.stage)
                 if following and following.to>w.stage.to then
@@ -272,6 +294,11 @@ if CreateFrame then
 end
 
 function S.RememberTrainingStep(goal,stage)
+    if stage.limited then
+        goal.spellID,goal.stepName,goal.milestone,goal.stepChance=nil,nil,nil,nil
+        goal.visitedParts=nil
+        return
+    end
     goal.spellID,goal.stepName,goal.milestone,goal.stepChance = stage.recipe.spellID,stage.recipe.name,stage.to,stage.chance
 end
 

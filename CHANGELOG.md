@@ -1,3 +1,8 @@
+## 0.6.0
+
+- Save named profiles for trainer reminders. Share future changes or copy settings once.
+- Lowest spend training uses suitable recipes you can craft now and checks supplies again after each batch, even if skill did not increase. Projects and orders stay with their owner.
+
 ## 0.5.0
 
 - Craft with your own materials first. Track remaining crafts across batches and profession changes, compare estimated profit and use the X to stop tracking. Review requests in My orders with Mail Steward.

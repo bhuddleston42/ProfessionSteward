@@ -598,6 +598,7 @@ end
 
 function S.TrainingLess(a,b,fast)
     if fast and a.pointsPerCraft~=b.pointsPerCraft then return a.pointsPerCraft>b.pointsPerCraft end
+    if not fast and ((a.onHand or 0)>0)~=((b.onHand or 0)>0) then return (a.onHand or 0)>0 end
     local ac,bc=a.expectedOutOfPocket or math.huge,b.expectedOutOfPocket or math.huge
     if ac~=bc then return ac<bc end
     ac,bc=a.expectedCost or math.huge,b.expectedCost or math.huge
@@ -625,6 +626,21 @@ function S.Training(profession,rows,fast,useAlts)
                 local total=build(r,1,ctx,false,false)
                 local actual=build(r,1,ctx,true,useAlts)
                 local entry={recipe=r,cost=total.cost,outOfPocket=actual.purchaseCost}
+                -- The price quote can be zero for an alt order or a free
+                -- subcraft. Only count direct casts from physical bags here.
+                if not fast and not useAlts and not r.manual and r.itemID and #r.reagents>0
+                    and #actual.issues==0 and #actual.missing==0 then
+                    local required={}
+                    for _,m in ipairs(r.reagents) do
+                        required[m.itemID]=(required[m.itemID] or 0)+m.count
+                    end
+                    local n=999
+                    for id,amount in pairs(required) do
+                        n=math.min(n,math.floor(held(ctx,id,"bag")/amount))
+                    end
+                    entry.onHand=n
+                    entry.supplied=true
+                end
                 S.ScoreTraining(entry,p)
                 out[#out+1]=entry
             end

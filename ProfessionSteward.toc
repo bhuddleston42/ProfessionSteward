@@ -2,9 +2,9 @@
 ## Title: Profession Steward
 ## Notes: Craft items step by step, skill up, and help your alts.
 ## Author: Baraius
-## Version: 0.5.0
+## Version: 0.6.0
 ## IconTexture: Interface\Icons\Trade_Engineering
-## SavedVariables: ProfessionStewardDemandDB
+## SavedVariables: ProfessionStewardDemandDB, ProfessionStewardProfilesDB
 ## SavedVariablesPerCharacter: ProfessionStewardProjects, ProfessionStewardRecipeBook, ProfessionStewardReminders
 ## OptionalDeps: DaylightUI, DaylightRecipes, ForeverForge_UI, EllesmereUI, AltSteward, BagSteward, DaylightOutgoingMail, Auctionator, ItemTree, SkillUpForever
 
@@ -21,3 +21,6 @@ CityTrainers.lua
 TrainerReminders.lua
 Appearance.lua
 Window.lua
+Libs\StewardProfiles.lua
+Libs\StewardSettings.lua
+Profiles.lua
