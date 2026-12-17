@@ -2,7 +2,7 @@
 
 Pick the item you want to make. Profession Steward breaks it into steps, from smelting the ore to crafting the finished piece. Open a profession to browse recipes, see the materials you have and start crafting. **Use original window** takes you back to your usual crafting interface.
 
-The recipe list shows estimated profit when prices are available. In Progress starts with materials this character can make. Turn on **Use alt stock first** if you prefer to request supplies. Use the **X** beside the project to stop tracking or **My orders** to review requests with Mail Steward.
+The recipe list shows difficulty, available crafts and estimated profit. Orange, yellow, green and gray show how likely a recipe is to grant a skill point. Select a recipe to compare what you have with what each craft costs. **Create all** makes the available batch. In Progress starts with materials this character can make. Turn on **Use alt stock first** if you prefer to request supplies. Use the **X** beside the project to stop tracking or **My orders** to review requests with Mail Steward.
 
 ![Crafting a First Aid Kit with a Linen Bandage step](assets/first-aid-kit.png)
 

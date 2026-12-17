@@ -1,3 +1,7 @@
+## 0.7.0
+
+- Check how many crafts your bags support in the recipe list. Select a recipe to see counts per reagent and use Create all for a full batch. Known recipes show difficulty in orange, yellow, green or gray. Training updates its material requirements as each craft finishes.
+
 ## 0.6.0
 
 - Save named profiles for trainer reminders. Share future changes or copy settings once.

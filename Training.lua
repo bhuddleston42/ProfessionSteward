@@ -73,7 +73,18 @@ function S.TrainingAttempt(goal,rows,readOnly)
     local rank, cap = S.CurrentSkill(goal.trainingLine)
     if not rank or not cap then return nil,"Open your own profession to read its current skill." end
     local progress = ("Skill %d / %d · %s"):format(rank,goal.targetRank,goal.fast and "Fewest crafts" or "Lowest spend")
-    if running and running.goal == goal then return running.stage.recipe,progress,running.stage end
+    if running and running.goal == goal then
+        local stage=running.stage
+        -- The bags already reflect spent reagents. Only completed crafts
+        -- of the target (not its components) reduce the remaining plan.
+        if running.done>0 and running.spellID==stage.recipe.spellID then
+            local remaining={}
+            for k,v in pairs(stage) do remaining[k]=v end
+            remaining.count=stage.count-running.done
+            stage=remaining
+        end
+        return stage.recipe,progress,stage
+    end
     local preferred, milestone = goal.spellID, goal.milestone
     if milestone and rank >= milestone then
         if not readOnly then

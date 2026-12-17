@@ -8,6 +8,21 @@ local pale = { .86, .9, .95 }
 local muted = { .66, .73, .80 }
 local mint = { .48, .92, .78 }
 
+local difficultyColors = {
+    [0] = { 1, .5, .25 }, { 1, 1, 0 }, { .25, .9, .25 }, { .6, .6, .6 },
+}
+
+local function recipeColor(recipe)
+    if not recipe or not recipe.known then return pale end
+    local live = recipe.live and recipe.live.relativeDifficulty
+    if difficultyColors[live] then return difficultyColors[live] end
+    local t, skill = recipe.thresholds, recipe.skill
+    if type(skill) ~= "number" or type(t) ~= "table" or type(t[2]) ~= "number"
+        or type(t[3]) ~= "number" or type(t[4]) ~= "number"
+        or t[2] > t[3] or t[3] > t[4] or t[4] <= 0 then return pale end
+    return difficultyColors[skill < t[2] and 0 or skill < t[3] and 1 or skill < t[4] and 2 or 3]
+end
+
 local function label(parent, font, text, x, y, width, color)
     local t = A.Text(parent, font)
     t:SetPoint("TOPLEFT", x, y)
@@ -70,12 +85,51 @@ local function line(text, heading, color)
     V.y = V.y + math.max(15, w:GetStringHeight()) + (heading and 10 or 6)
 end
 
-local function action(text, fn, primary)
+local function action(text, fn, primary, alongside, onAll)
     local b = widget(primary and "primary" or "action")
     b:SetText(text)
     b:SetScript("OnClick", fn)
     b:SetSize(primary and V.detailWidth or math.min(250,V.detailWidth), primary and 33 or 25)
+    if alongside and V.detailWidth >= 270 then
+        local width = math.floor((V.detailWidth-6)/2)
+        b:SetWidth(width)
+        local all = widget("action")
+        all:ClearAllPoints()
+        all:SetPoint("TOPLEFT",b,"TOPRIGHT",6,0)
+        all:SetSize(V.detailWidth-width-6,33)
+        all:SetText(alongside)
+        all:SetScript("OnClick",onAll)
+    end
     V.y = V.y + (primary and 42 or 31)
+    if alongside and V.detailWidth < 270 then action(alongside,onAll) end
+end
+
+-- A plan only tests the requested quantity and may include intermediate crafts.
+-- Count direct crafts independently, including repeated slots for the same item.
+local function capacity(r)
+    local materials, byID = {}, {}
+    for _,m in ipairs(r.reagents or {}) do
+        local item = byID[m.itemID]
+        if not item then
+            item = {itemID=m.itemID,name=m.name,count=0,held=S.CarriedCount(m.itemID)}
+            byID[m.itemID] = item
+            materials[#materials+1] = item
+        end
+        item.count = item.count + m.count
+    end
+    local result = {materials=materials}
+    if not r.known or r.manual or not r.itemID or #materials==0 then return result end
+    local limit = math.huge
+    for _,m in ipairs(materials) do
+        limit = math.min(limit,math.floor(m.held/m.count))
+    end
+    result.stock = limit
+    if C_TradeSkillUI and C_TradeSkillUI.GetCraftableCount then
+        local label, n = S.NextStepLabel({recipe=r,ready=limit},{})
+        -- An unopened book can only promise materials, not permission to craft.
+        if n or not label then result.ready = n or 0 end
+    end
+    return result
 end
 
 local function setRows()
@@ -278,7 +332,7 @@ local function projectBody(row)
             action(nextAction, function()
                 local why = S.WorkStep(goal, recipe, step.recipe.spellID, useAlts)
                 redraw()
-                message(why)
+                message(S.RunningTraining(goal) and "" or why)
             end,true)
         elseif recipe.known and #plan.steps>0 then
             if #plan.missing>0 then
@@ -457,7 +511,16 @@ detail = function(row)
         local r, entry = row.recipe, row.data
         line(row.title, true, pale)
         if V.tab == "Craft" then
-            line(row.subtitle)
+            local supply = capacity(r)
+            local ready = supply.ready
+            local summary = ready and ("Can craft %d now"):format(ready)
+                or supply.stock and ("Materials for %d crafts"):format(supply.stock)
+            line(row.subtitle .. (summary and ("  ·  " .. summary) or ""))
+            for _,m in ipairs(supply.materials) do
+                local name = m.name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(m.itemID))
+                line(("%s  ·  %d in bags  /  %d per craft"):format(name or ("Item " .. m.itemID),m.held,m.count),
+                    false,m.held>=m.count and mint or gold)
+            end
             if not r.known then line("You can plan this recipe before learning it.", false, gold) end
             local count = tonumber(V.qty:GetText())
             if not count or count<1 or count>999 or count~=math.floor(count) then
@@ -476,15 +539,10 @@ detail = function(row)
                 action("Continue crafting",function() changeTab("In Progress",existing) end,true)
             end
             local step=plan.steps[1]
-            local _,available
-            if not existing and not multi and step and step.recipe.spellID==r.spellID and r.known and r.itemID and not r.manual then
-                _,available=S.NextStepLabel(step,{})
-            end
-            local create=available and available>=count
+            local create=not existing and not multi and step and step.recipe.spellID==r.spellID and ready and ready>=count
             local addLabel = existing and ("Add %d more craft%s"):format(count,count==1 and "" or "s")
                 or create and ("Create × %d"):format(count) or "Start crafting"
-            action(addLabel,function()
-                local n=qty()
+            local function start(n,immediate)
                 if not n then return end
                 if not existing then
                     for _,goal in ipairs(S.Projects()) do
@@ -494,14 +552,27 @@ detail = function(row)
                         end
                     end
                 end
-                if create then
+                if immediate then
                     local goal=S.AddProject(r,n)
                     if goal then
                         changeTab("In Progress",goal)
                         message(S.WorkStep(goal,r,r.spellID,goal.preferAltStock == true))
                     end
                 else addGoal(r,n) end
-            end,not existing)
+            end
+            local maximum = math.min(ready or 0,999)
+            local allLabel = not existing and maximum>0 and maximum~=count
+                and (ready>999 and "Create × 999" or ("Create all × %d"):format(maximum))
+            action(addLabel,function() start(qty(),create) end,not existing,allLabel,function()
+                -- Don't silently spend more than the number on the button or
+                -- create a shopping project after a last-second bag change.
+                if math.min(capacity(r).ready or 0,999)~=maximum then
+                    redraw()
+                    message("Craftable count changed. Check the updated quantity.")
+                    return
+                end
+                start(maximum,true)
+            end)
             local estimate = row.estimate
             if estimate then
                 local sale = estimate.source
@@ -512,11 +583,6 @@ detail = function(row)
             if multi then
                 line("Crafting steps",true)
                 craftSteps(plan)
-                line("Materials per craft",true)
-            end
-            for _, reagent in ipairs(r.reagents or {}) do
-                local name = reagent.name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(reagent.itemID))
-                line(reagent.count .. " × " .. (name or ("Item " .. reagent.itemID)))
             end
         else
             line(entry.detail)
@@ -537,14 +603,14 @@ end
 local function layout(focus, w, h)
     local narrow = w < 610
     local toolbar = w < 720
-    local listTop = toolbar and 148 or 117
+    local listTop = toolbar and V.tab~="In Progress" and 148 or 117
     local listWidth = narrow and w-30 or math.min(307,math.floor(w*.37))
     local rowSpace = h-listTop-73
     if narrow then rowSpace = math.min(rowSpace-110,math.floor(rowSpace*.45)) end
     V.pageSize = math.max(1,math.min(MAX_ROWS,math.floor(rowSpace/40)))
     local pagerTop = listTop+V.pageSize*40+3
     local left = (focus or narrow) and 15 or listWidth+30
-    local top = focus == "training" and 112 or focus and 84 or (narrow and pagerTop+33 or listTop-5)
+    local top = focus == "training" and 112 or focus and 84 or (narrow and pagerTop+33 or listTop)
     V.detailWidth = math.max(1,w-left-14-10-29-7)
     V.frame:SetSize(w,h)
     place(V.surface,left,top)
@@ -586,7 +652,6 @@ local function layout(focus, w, h)
         row:SetWidth(listWidth)
         place(row,15,listTop+(i-1)*40)
         row.title:SetWidth(listWidth-48)
-        row.sub:SetWidth(listWidth-48)
     end
     local pagerWidth=math.min(88,math.floor(listWidth/3)-3)
     V.prev:SetWidth(pagerWidth)
@@ -600,6 +665,21 @@ local function layout(focus, w, h)
     V.refresh:SetShown(not focus)
 end
 
+local function trainingIcon(lineID)
+    if not lineID then return end
+    local texture=C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillTexture
+    if texture then
+        local ok,icon=pcall(texture,lineID)
+        if ok and icon and icon~=0 then return icon end
+    end
+    if GetProfessions and GetProfessionInfo then
+        for _,index in pairs({GetProfessions()}) do
+            local _,icon,_,_,_,_,id=GetProfessionInfo(index)
+            if id==lineID and icon and icon~=0 then return icon end
+        end
+    end
+end
+
 redraw = function()
     if not V.frame or not V.frame:IsShown() then return end
     setRows()
@@ -608,7 +688,8 @@ redraw = function()
         or (V.tab=="In Progress" and #V.cached<=1 and V.query=="" and "project")
     local w,h=V.body:GetWidth(),V.body:GetHeight()
     if w<=0 or h<=0 then return end
-    if focus~=V.focus or w~=V.width or h~=V.height then
+    if focus~=V.focus or w~=V.width or h~=V.height or V.layoutTab~=V.tab or V.layoutHost~=V.host then
+        V.layoutTab,V.layoutHost=V.tab,V.host
         V.focus,V.width,V.height=focus,w,h
         layout(focus,w,h)
     end
@@ -641,14 +722,26 @@ redraw = function()
         local row = i<=pageSize and V.list[(V.page - 1) * pageSize + i] or nil
         btn.row = row
         btn:SetShown(row ~= nil and not focus)
+        btn.capacity:Hide()
         if row then
             local r = row.recipe
-            local icon = r and r.itemID and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(r.itemID)
+            local icon = trainingIcon(row.data.trainingLine)
+                or (r and r.itemID and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(r.itemID))
             if not icon and r and C_Spell and C_Spell.GetSpellTexture then icon=C_Spell.GetSpellTexture(r.spellID) end
             btn.icon:SetTexture(icon or [[Interface\Icons\INV_Misc_Book_09]])
             btn.title:SetText(row.title)
+            btn.title:SetTextColor(unpack(recipeColor(r)))
+            btn.sub:SetWidth(btn:GetWidth()-48)
             if V.tab=="Craft" then
                 row.estimate = S.CraftProfit(r)
+                local supply = capacity(r)
+                if supply.stock then
+                    local available = supply.ready
+                    btn.capacity:SetText(available and ("%d ready"):format(available) or ("Mats for %d"):format(supply.stock))
+                    btn.capacity:SetTextColor(unpack(available and available>0 and mint or muted))
+                    btn.capacity:Show()
+                    btn.sub:SetWidth(btn:GetWidth()-48-btn.capacity:GetWidth()-4)
+                end
                 local prefix = r.known and "" or "Unlearned · "
                 if not V.line then prefix = prefix .. r.profession .. " · " end
                 btn.sub:SetText(prefix .. profitText(row.estimate))
@@ -694,12 +787,38 @@ end
 -- of their pages. Keep those bars beneath Steward without raising the entire
 -- professions window above other open windows.
 local loweredBars = {}
-local function restoreRankBars()
+local raisedHeader = {}
+local function restoreNativeLayers()
+    for frame, original in pairs(raisedHeader) do
+        if frame:GetFrameLevel()==original.applied then frame:SetFrameLevel(original.level) end
+        raisedHeader[frame]=nil
+    end
     for bar, original in pairs(loweredBars) do
         if bar:GetFrameStrata() == original.applied then
             bar:SetFrameStrata(original.strata)
         end
         loweredBars[bar] = nil
+    end
+end
+
+-- The book portrait extends into the content rectangle. Keep the native
+-- artwork intact even when another addon raises the recipe form.
+local function showNativeHeader(host)
+    local function above(frame,level)
+        if not frame or type(frame.GetFrameLevel)~="function" or type(frame.SetFrameLevel)~="function" then return level end
+        local current=frame:GetFrameLevel()
+        if current>level then return current end
+        local prior=raisedHeader[frame]
+        if not prior or current~=prior.applied then prior={level=current} end
+        prior.applied=level+1
+        raisedHeader[frame]=prior
+        frame:SetFrameLevel(prior.applied)
+        return prior.applied
+    end
+    if host.PortraitContainer then
+        local level=above(host.PortraitContainer,V.body:GetFrameLevel())
+        local trim=host.NineSlice
+        if trim and trim.TopLeftCorner and not trim.Center then above(trim,level) end
     end
 end
 
@@ -743,7 +862,7 @@ local function build(host)
     end
     body:SetScript("OnShow",visibilityChanged)
     body:SetScript("OnHide",function()
-        restoreRankBars()
+        restoreNativeLayers()
         visibilityChanged()
     end)
     body:EnableMouse(true)
@@ -838,6 +957,11 @@ local function build(host)
         b.icon:SetTexCoord(.07,.93,.07,.93)
         b.title = label(b, "GameFontHighlight", "", 42, -3, 259)
         b.sub = label(b, "GameFontHighlightSmall", "", 42, -20, 259, muted)
+        b.capacity = A.Text(b,"GameFontHighlightSmall")
+        b.capacity:SetPoint("TOPRIGHT",-6,-20)
+        b.capacity:SetWidth(72)
+        b.capacity:SetJustifyH("RIGHT")
+        b.capacity:SetWordWrap(false)
         b.title:SetWordWrap(false); b.sub:SetWordWrap(false)
         local hover = b:CreateTexture(nil,"HIGHLIGHT")
         hover:SetAllPoints(); hover:SetColorTexture(1,1,1,.08)
@@ -986,7 +1110,7 @@ attachProfession=function()
         return true
     end
     if not V.frame then build(host) end
-    if V.host ~= host then restoreRankBars() end
+    if V.host ~= host then restoreNativeLayers() end
     V.host=host
     V.body:SetParent(host)
     V.body:ClearAllPoints()
@@ -999,6 +1123,7 @@ attachProfession=function()
     end
     if host == ProfessionsFrame then level = nativeContentLevel(host, level) end
     V.body:SetFrameLevel(level+10)
+    if host==ProfessionsFrame then showNativeHeader(host) end
     V.body:SetScript("OnSizeChanged",function()
         if V.host and V.body:IsVisible() then redraw() end
     end)

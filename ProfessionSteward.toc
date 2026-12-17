@@ -2,7 +2,7 @@
 ## Title: Profession Steward
 ## Notes: Craft items step by step, skill up, and help your alts.
 ## Author: Baraius
-## Version: 0.6.0
+## Version: 0.7.0
 ## IconTexture: Interface\Icons\Trade_Engineering
 ## SavedVariables: ProfessionStewardDemandDB, ProfessionStewardProfilesDB
 ## SavedVariablesPerCharacter: ProfessionStewardProjects, ProfessionStewardRecipeBook, ProfessionStewardReminders

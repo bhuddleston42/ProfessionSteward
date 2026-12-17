@@ -61,9 +61,14 @@ assert(not made,"revalidate on click")
 bag[2678]=2
 S.WorkStep(goal,egg,egg.spellID,false)
 assert(made==2,"craft only the available batch")
-bag[2678]=0
+bag[2678]=1
 assert(pick()==egg,"do not switch mid-batch")
 S.TrainingCraft(8604,"first")
+local _,_,remaining=pick()
+assert(remaining.count==1 and S.RunningTraining(goal).total==2,"only remaining crafts need materials")
+local reserves=ProfessionStewardAPI.GetMaterialReservations()
+assert(reserves[6889].quantity==1 and reserves[2678].quantity==1,"release the spent reagents")
+bag[2678]=0
 S.TrainingCraft(8604,"second")
 bag[769]=1
 r,_,stage=pick()
