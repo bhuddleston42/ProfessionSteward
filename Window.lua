@@ -298,7 +298,8 @@ local function projectBody(row)
             return
         end
         local plan = S.Plan(recipe, stage and stage.count or goal.count, useAlts,rows)
-        local covered = coveredParts(plan, goal.visitedParts)
+        local sameStep = not stage or goal.spellID==recipe.spellID
+        local covered = coveredParts(plan, sameStep and goal.visitedParts)
         local run = S.RunningTraining(goal)
         local step, nextAction, readyCount
         if recipe.known then step,nextAction,readyCount=S.NextProjectStep(plan,goal) end
@@ -336,6 +337,17 @@ local function projectBody(row)
             end,true)
         elseif recipe.known and #plan.steps>0 then
             if #plan.missing>0 then
+                if stage and not goal.fast then
+                    for _,other in ipairs(rows) do
+                        if other.line==goal.trainingLine and S.NoSkillUps(other) then
+                            local ready=capacity(other).ready
+                            if ready and ready>0 then
+                                line(("%s · %d ready, no skill-ups"):format(other.name,ready),false,muted)
+                                break
+                            end
+                        end
+                    end
+                end
                 action("Get materials",reviewMaterials,true)
             else
                 line("Your profession shows 0 craftable. Check the recipe for a required tool, station or cooldown.",false,gold)
@@ -422,8 +434,15 @@ local function skillBody(row)
     local active = V.activeTraining
     if active then
         line(active.name,true,pale)
-        local rank = S.CurrentSkill(active.trainingLine)
-        if rank then line(("Skill %d / %d"):format(rank,active.targetRank),false,muted) end
+        local _,progress,stage = S.TrainingAttempt(active,nil,true)
+        line(progress,false,muted)
+        if stage then
+            if stage.limited then
+                line(("Make %d now · %s"):format(stage.count,stage.recipe.name),true,pale)
+            else
+                line(("About %d craft%s of %s"):format(stage.count,stage.count==1 and "" or "s",stage.recipe.name))
+            end
+        end
         action("Continue " .. active.profession .. " training",function() changeTab("In Progress",active) end,true)
         return
     end
@@ -516,6 +535,7 @@ detail = function(row)
             local summary = ready and ("Can craft %d now"):format(ready)
                 or supply.stock and ("Materials for %d crafts"):format(supply.stock)
             line(row.subtitle .. (summary and ("  ·  " .. summary) or ""))
+            if S.NoSkillUps(r) then line("This recipe no longer gives skill-ups.",false,muted) end
             for _,m in ipairs(supply.materials) do
                 local name = m.name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(m.itemID))
                 line(("%s  ·  %d in bags  /  %d per craft"):format(name or ("Item " .. m.itemID),m.held,m.count),
@@ -756,6 +776,7 @@ redraw = function()
     A.Enable(V.prev,V.page > 1)
     A.Enable(V.next,V.page < pages)
     V.pager:SetText(V.page .. " / " .. pages)
+    V.listWheel:SetShown(not focus and pages>1)
     V.prev:SetShown(not focus and pages>1); V.next:SetShown(not focus and pages>1); V.pager:SetShown(not focus and pages>1)
     V.filter:SetShown(V.tab == "Craft" or (V.tab == "Skill up" and selected ~= nil) or V.tab == "Help alts")
     V.filter:SetWidth(V.tab=="Help alts" and 126 or 100)
@@ -977,7 +998,9 @@ local function build(host)
         V.rows[i] = b
     end
     local function turn(n)
-        V.selected, V.review = nil, nil; V.page = V.page + n
+        if V.focus or not V.list or V.page+n<1 or (V.page+n-1)*V.pageSize>=#V.list then return end
+        V.selected, V.review, V.completed = nil, nil, nil
+        V.page = V.page + n
         V.scroll:SetVerticalScroll(0); message(""); redraw()
     end
     V.prev = button(f, "Previous", 88, function() turn(-1) end)
@@ -985,6 +1008,22 @@ local function build(host)
     V.pager = label(f, "GameFontHighlight", "", 119, -451, 102, muted)
     V.next = button(f, "Next", 88, function() turn(1) end)
     V.next:SetPoint("TOPLEFT", 234, -444)
+    -- Catch the gaps and the empty tail of the last page as well as buttons.
+    -- Keep the detail ScrollFrame outside this wheel region.
+    V.listWheel = CreateFrame("Frame",nil,f)
+    V.listWheel:SetPoint("TOPLEFT",V.rows[1],"TOPLEFT")
+    V.listWheel:SetPoint("BOTTOMRIGHT",V.next,"BOTTOMRIGHT")
+    local function wheel(_,delta)
+        if delta~=0 then turn(delta>0 and -1 or 1) end
+    end
+    local function enableWheel(widget)
+        widget:EnableMouseWheel(true)
+        widget:SetScript("OnMouseWheel",wheel)
+    end
+    enableWheel(V.listWheel)
+    for _,row in ipairs(V.rows) do enableWheel(row) end
+    enableWheel(V.prev)
+    enableWheel(V.next)
     local surface = CreateFrame("Frame", nil, f, "BackdropTemplate")
     V.surface=surface
     surface:SetPoint("TOPLEFT", 337, -112); surface:SetPoint("BOTTOMRIGHT", -14, 42)
@@ -1030,6 +1069,111 @@ function S.Open()
     if not attachProfession() and ToggleProfessionsBook then ToggleProfessionsBook() end
 end
 
+-- Read only the live skill lines and tracked goals. Hovering must not open a
+-- recipe book, run the planner, or consume a capital reminder.
+local function brokerRanks(tip)
+    local skills = S.ProfessionRows()
+    local ranks, trainers = {}, {}
+    local level = UnitLevel("player")
+    local city = S.TrainerRemindersEnabled() and S.TrainerCity()
+    if #skills == 0 then
+        tip:AddLine("No profession ranks available.", .75, .75, .75)
+    else
+        tip:AddDoubleLine("Profession", "Skill  /  Next training", .4,.85,1, .4,.85,1)
+    end
+    for _, p in ipairs(skills) do
+        local name = p.name
+        if p.icon and p.icon ~= 0 then name = ("|T%s:15:15|t %s"):format(p.icon, name) end
+        local status = ("%d/%d"):format(p.rank, p.cap)
+        local r,g,b = 1,1,1
+        local line = p.line
+        if line then ranks[line] = p.rank end
+        local required = S.trainerLevels[line] and S.trainerLevels[line][p.cap]
+        if required then
+            -- The rank trainings in CityTrainers use 50, 125 and 200 base skill.
+            local threshold = p.cap - 25
+            if p.rank < threshold then
+                status = status .. "   ·   At " .. threshold
+                r,g,b = .55,.83,1
+            elseif level < required then
+                status = status .. "   ·   Level " .. required
+                r,g,b = 1,.74,.3
+            else
+                status = status .. "   ·   Train now"
+                r,g,b = .4,1,.55
+                local npc = city and S.cityTrainers[city][line] and S.cityTrainers[city][line][p.cap]
+                if npc then trainers[#trainers+1] = {p.name, npc} end
+            end
+        elseif p.rank >= p.cap then
+            r,g,b = 1,.82,.35
+        end
+        tip:AddDoubleLine(name, status, 1,1,1, r,g,b)
+    end
+    if #trainers > 0 then
+        tip:AddLine(" ")
+        tip:AddLine("Trainers in this city", 1,.82,.35)
+        for _, row in ipairs(trainers) do tip:AddDoubleLine(row[1], row[2], 1,1,1, .4,1,.55) end
+    end
+    return ranks
+end
+
+local function brokerProjects(tip, ranks)
+    local count = 0
+    if type(ProfessionStewardProjects) ~= "table" then return end
+    for _, goal in ipairs(ProfessionStewardProjects) do
+        local progress
+        if goal.trainingLine and goal.targetRank then
+            local rank = ranks[goal.trainingLine]
+            if not rank or rank < goal.targetRank then
+                progress = rank and ("%d/%d"):format(rank, goal.targetRank) or "Target " .. goal.targetRank
+            end
+        elseif goal.count and goal.count > 0 then
+            progress = goal.count == 1 and "1 craft left" or goal.count .. " crafts left"
+        end
+        if progress and goal.name then
+            count = count + 1
+            if count == 1 then
+                tip:AddLine(" ")
+                tip:AddLine("In Progress", 1,.82,.35)
+            end
+            if count <= 4 then
+                local label = goal.name
+                if goal.recipientName then label = label .. " (" .. goal.recipientName .. ")" end
+                tip:AddDoubleLine(label, progress, 1,1,1, .55,.83,1)
+            end
+        end
+    end
+    if count > 4 then tip:AddLine(("and %d more"):format(count - 4), .75,.75,.75) end
+end
+
+local function registerBroker(category)
+    local function canOpenSettings()
+        return category and Settings and Settings.OpenToCategory and category.GetID
+    end
+    LibStub("LibDataBroker-1.1"):NewDataObject("Profession Steward", {
+        type = "launcher", label = "Profession Steward", text = "Profession Steward",
+        icon = "Interface\\Icons\\Trade_Engineering",
+        OnClick = function(_, button)
+            if button == "RightButton" then
+                if canOpenSettings() then Settings.OpenToCategory(category:GetID()) end
+            elseif not button or button == "LeftButton" then
+                S.Open()
+            end
+        end,
+        OnTooltipShow = function(tip)
+            -- Daylight Info Panel already adds the broker title.
+            if not tip.NumLines or tip:NumLines() == 0 then tip:AddLine("Profession Steward") end
+            local ranks = brokerRanks(tip)
+            brokerProjects(tip, ranks)
+            tip:AddLine(" ")
+            tip:AddDoubleLine("Left-click", "Open crafting", .8,.8,.8, 1,1,1)
+            if canOpenSettings() then
+                tip:AddDoubleLine("Right-click", "Settings", .8,.8,.8, 1,1,1)
+            end
+        end,
+    })
+end
+
 local function register()
     A.ReadHost()
     gold,pale,muted,mint = A.title,A.text,A.muted,A.accent
@@ -1066,15 +1210,7 @@ local function register()
     end
     SLASH_PROFESSIONSTEWARD1 = "/professionsteward"
     SlashCmdList.PROFESSIONSTEWARD = S.Open
-    LibStub("LibDataBroker-1.1"):NewDataObject("Profession Steward", {
-        type = "launcher", label = "Profession Steward", text = "Profession Steward",
-        icon = "Interface\\Icons\\Trade_Engineering",
-        OnClick = S.Open,
-        OnTooltipShow = function(tip)
-            tip:AddLine("Profession Steward")
-            tip:AddLine("Click to open crafting and skill-up steps.", 1, 1, 1)
-        end,
-    })
+    registerBroker(category)
 end
 
 local watched={}
@@ -1153,6 +1289,7 @@ events:RegisterEvent("TRADE_SKILL_SHOW")
 events:RegisterEvent("TRADE_SKILL_CLOSE")
 events:RegisterEvent("TRADE_SKILL_DATA_SOURCE_CHANGED")
 events:RegisterEvent("SKILL_LINES_CHANGED")
+events:RegisterEvent("NEW_RECIPE_LEARNED")
 events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_START","player")
@@ -1190,6 +1327,8 @@ events:SetScript("OnEvent", function(_, event, ...)
         end
     end
     if event == "SKILL_LINES_CHANGED" then S.CheckTrainingBatch() end
+    if (event=="NEW_RECIPE_LEARNED" or event=="SKILL_LINES_CHANGED") and V.review
+        and V.tab=="In Progress" and V.selected and V.selected.trainingLine then V.review=nil end
     if event == "UNIT_SPELLCAST_START" then S.CraftStarted(...); return end
     if event == "TRADE_SKILL_CLOSE" then S.StopTrainingBatch() end
     if event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED" then S.CancelCraft(...) end

@@ -2,17 +2,19 @@
 
 Pick the item you want to make. Profession Steward breaks it into steps, from smelting the ore to crafting the finished piece. Open a profession to browse recipes, see the materials you have and start crafting. **Use original window** takes you back to your usual crafting interface.
 
-The recipe list shows difficulty, available crafts and estimated profit. Orange, yellow, green and gray show how likely a recipe is to grant a skill point. Select a recipe to compare what you have with what each craft costs. **Create all** makes the available batch. In Progress starts with materials this character can make. Turn on **Use alt stock first** if you prefer to request supplies. Use the **X** beside the project to stop tracking or **My orders** to review requests with Mail Steward.
+Scroll the mouse wheel over the recipe list to change pages. The list shows difficulty, available crafts and estimated profit. Orange, yellow, green and gray show how likely a recipe is to grant a skill point. Select a recipe to compare what you have with what each craft costs. **Create all** makes the available batch. In Progress starts with materials this character can make. Turn on **Use alt stock first** if you prefer to request supplies. Use the **X** beside the project to stop tracking or **My orders** to review requests with Mail Steward.
 
-![Crafting a First Aid Kit with a Linen Bandage step](assets/first-aid-kit.png)
+![Cooking in Daylight with enough meat for 22 crafts and the Create all button](assets/cooking-daylight.png)
 
-**Skill up** builds a training plan around your current skill and goal. Work through batches and return to **In Progress** to pick up where you left off. When you reach a profession cap, a personal reminder can point you to a trainer who teaches the next rank in the capital you're visiting. You can turn reminders off in **Settings → AddOns → Profession Steward**.
+**Skill up** builds a training plan around your current skill and goal. The plan updates when you learn recipes. Lowest spend favors skill-ups you can make from your bags. Gray recipes remain available for crafting. Work through batches and return to **In Progress** to pick up where you left off. When you reach a profession cap, a personal reminder can point you to a trainer who teaches the next rank in the capital you're visiting. You can turn reminders off in **Settings → AddOns → Profession Steward**.
 
 **Help alts** uses Alt Steward's recorded characters to suggest crafts. With Mail Steward, you can request missing materials from an alt.
 
 ### What's a broker?
 
-A broker puts a small clickable icon on your data bar. Choose **Profession Steward** to open the crafting window. In Ellesmere UI, choose it under **Data Bars → Broker Plugin**. In Daylight, choose it in an **Info Panel → Data Texts** slot. You can also use Broker Steward, Titan Panel or Bazooka.
+Hover over **Profession Steward** on your data bar to see your profession ranks, when you can train next and up to four projects in progress. With trainer reminders enabled, the tooltip names nearby capital trainers who can teach you the next rank. Left-click to open crafting. Right-click for settings.
+
+In Ellesmere UI, choose **Profession Steward** under **Data Bars → Broker Plugin**. In Daylight, choose it in an **Info Panel → Data Texts** slot. You can also use Broker Steward, Titan Panel or Bazooka.
 
 ### Trainer data
 

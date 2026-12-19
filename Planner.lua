@@ -59,7 +59,7 @@ local function savedRows(record, skills)
         for key,book in pairs(source) do
             if type(book)=="table" then
                 local line=lineOf(book.line or tonumber(key),book.name)
-                if line and (not books[line] or (book.at or 0)>(books[line].at or 0)) then books[line]=book end
+                if line and (not books[line] or (book.at or 0)>=(books[line].at or 0)) then books[line]=book end
             end
         end
     end
@@ -132,6 +132,8 @@ end
 
 -- Keep separate learned profession books on this character. The profession API
 -- exposes a different list after switching from Engineering to Mining.
+-- Trainers can teach a recipe while its profession book is closed.
+local learned = {}
 local function captureBook()
     local entries={}
     local ok,line,complete=liveRows(entries,{})
@@ -150,6 +152,7 @@ local function captureBook()
     end
     ProfessionStewardRecipeBook=ProfessionStewardRecipeBook or {}
     ProfessionStewardRecipeBook[line]=book
+    for id in pairs(entries) do learned[id]=nil end
     return true
 end
 
@@ -158,7 +161,18 @@ if CreateFrame and C_Timer and C_Timer.After then
     local opened,pending,scheduled=false,false,false
     for _,event in ipairs({"TRADE_SKILL_SHOW","TRADE_SKILL_LIST_UPDATE","TRADE_SKILL_DATA_SOURCE_CHANGED",
         "TRADE_SKILL_CLOSE","NEW_RECIPE_LEARNED"}) do frame:RegisterEvent(event) end
-    frame:SetScript("OnEvent",function(_,event)
+    frame:SetScript("OnEvent",function(_,event,id)
+        if event=="NEW_RECIPE_LEARNED" and type(id)=="number" then learned[id]=true end
+        if opened and event=="TRADE_SKILL_LIST_UPDATE" and not pending and next(learned) then
+            -- The learn event can precede the update to GetAllRecipeIDs.
+            local ts=C_TradeSkillUI
+            for _,spell in ipairs(read(ts and ts.GetAllRecipeIDs) or {}) do
+                if learned[spell] then
+                    local info=read(ts.GetRecipeInfo,spell)
+                    if info and info.learned then pending=true; break end
+                end
+            end
+        end
         if event=="TRADE_SKILL_CLOSE" then opened=false;pending=false;return end
         if event=="TRADE_SKILL_SHOW" then opened=true end
         if opened and event~="TRADE_SKILL_LIST_UPDATE" then pending=true end
@@ -225,8 +239,9 @@ local function skillUpData(includeUnlearned,entries)
     if includeUnlearned==true then ids=api.Recipes() else
         ids={}
         for id in pairs(entries) do ids[#ids+1]=id end
+        for id in pairs(learned) do if not entries[id] then ids[#ids+1]=id end end
         if type(includeUnlearned)=="table" then
-            for id in pairs(includeUnlearned) do if not entries[id] then ids[#ids+1]=id end end
+            for id in pairs(includeUnlearned) do if not entries[id] and not learned[id] then ids[#ids+1]=id end end
         end
     end
     for _,id in ipairs(ids or {}) do
@@ -262,13 +277,17 @@ function S.Recipes(includeUnlearned)
     local ts=C_TradeSkillUI
     local external=ts and ((ts.IsTradeSkillLinked and ts.IsTradeSkillLinked()) or
         (ts.IsTradeSkillGuild and ts.IsTradeSkillGuild()))
-    if api and api.Known and not external then
-        for id,known in pairs(api.Known() or {}) do
+    local function addKnown(source)
+        for id,known in pairs(source) do
             local d=data[id]
             if known and d and skills[d[1]] and not entries[id] and (not complete or activeLine~=d[1]) then
                 entries[id]={line=d[1]}
             end
         end
+    end
+    if not external then
+        addKnown(learned)
+        if api and api.Known then addKnown(api.Known() or {}) end
     end
     local rows = {}
     for id, entry in pairs(entries) do rows[#rows+1] = recipeRow(id,data[id],entry,skills) end
@@ -567,6 +586,16 @@ function S.ProjectMaterialPlanner(rows)
     end
 end
 
+-- An unknown difficulty is different from a confirmed gray recipe.
+function S.NoSkillUps(r)
+    if not r.known then return false end
+    local live=r.live
+    if live and live.canSkillUp==false then return true end
+    if live and live.relativeDifficulty~=nil then return live.relativeDifficulty==3 end
+    local gray=r.thresholds and r.thresholds[4]
+    return type(gray)=="number" and gray>0 and r.skill and r.skill>=gray
+end
+
 -- The native color wins over stale database thresholds. Intermediate colors
 -- interpolate between the yellow and gray thresholds as a base estimate.
 local function chance(r,skill,live)
@@ -596,14 +625,22 @@ function S.ForecastTrainingChance(entry,skill)
     return entry.chance
 end
 
-function S.TrainingLess(a,b,fast)
-    if fast and a.pointsPerCraft~=b.pointsPerCraft then return a.pointsPerCraft>b.pointsPerCraft end
-    if not fast and ((a.onHand or 0)>0)~=((b.onHand or 0)>0) then return (a.onHand or 0)>0 end
+function S.TrainingLess(a,b,fast,preferred)
+    local readyA,readyB=(a.onHand or 0)>0,(b.onHand or 0)>0
+    if not fast and readyA~=readyB then return readyA end
+    -- When both casts are already paid for, favor the better skill gain
+    -- before comparing the replacement value of carried materials.
+    if (fast or (readyA and readyB)) and a.pointsPerCraft~=b.pointsPerCraft then
+        return a.pointsPerCraft>b.pointsPerCraft
+    end
+    local priorA,priorB=a.recipe.spellID==preferred,b.recipe.spellID==preferred
+    if fast and priorA~=priorB then return priorA end
     local ac,bc=a.expectedOutOfPocket or math.huge,b.expectedOutOfPocket or math.huge
     if ac~=bc then return ac<bc end
     ac,bc=a.expectedCost or math.huge,b.expectedCost or math.huge
     if ac~=bc then return ac<bc end
     if a.chance~=b.chance then return a.chance>b.chance end
+    if priorA~=priorB then return priorA end
     return recipeLess(a.recipe,b.recipe)
 end
 

@@ -15,7 +15,7 @@ local function settings()
 end
 
 function S.TrainerRemindersEnabled()
-    return settings().enabled ~= false
+    return not ProfessionStewardReminders or ProfessionStewardReminders.enabled ~= false
 end
 
 local function currentCity(map)
@@ -25,6 +25,34 @@ local function currentCity(map)
         if not info or info.parentMapID == map then return end
         map = info.parentMapID
     end
+end
+
+-- Keep the profession book's order even with empty primary slots.
+function S.ProfessionRows()
+    local rows = {}
+    if not GetProfessions or not GetProfessionInfo then return rows end
+    local function collect(ready, ...)
+        if not ready then return end
+        for slot = 1, select("#", ...) do
+            local index = select(slot, ...)
+            if index then
+                local ok, name, icon, rank, cap, _, _, reported = pcall(GetProfessionInfo, index)
+                if ok and name and name ~= "" and type(rank) == "number" and type(cap) == "number" and cap > 0 then
+                    local line = byName[name] or reported
+                    if line == 1850 or name == "Smelting" then line = 186 end
+                    rows[#rows+1] = {name=name, icon=icon, rank=rank, cap=cap, line=line}
+                end
+            end
+        end
+    end
+    collect(pcall(GetProfessions))
+    return rows
+end
+
+function S.TrainerCity()
+    if not C_Map or not C_Map.GetBestMapForUnit then return end
+    local city = currentCity(C_Map.GetBestMapForUnit("player"))
+    if city and faction[city] == UnitFactionGroup("player") then return city end
 end
 
 function S.CheckTrainerReminders()
@@ -37,9 +65,8 @@ function S.CheckTrainerReminders()
     if not city or faction[city] ~= UnitFactionGroup("player") then return end
     db.seen = db.seen or {}
     local level = UnitLevel("player")
-    for _, index in pairs({GetProfessions()}) do
-        local name, _, base, cap, _, _, reported = GetProfessionInfo(index)
-        local line = byName[name] or reported
+    for _, row in ipairs(S.ProfessionRows()) do
+        local name, base, cap, line = row.name, row.rank, row.cap, row.line
         local trainers = S.cityTrainers[city][line]
         local trainer = trainers and trainers[cap]
         local required = trainer and S.trainerLevels[line][cap]

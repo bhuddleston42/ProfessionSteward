@@ -6,6 +6,10 @@ local function candidates(goal,rows)
     for _, entry in ipairs(S.Training(goal.trainingLine,rows,goal.fast,goal.preferAltStock == true)) do
         local r = entry.recipe
         if r.line == goal.trainingLine and r.known and r.itemID and not r.manual then
+            -- Finish an in-progress component chain if it still needs no
+            -- purchases. A saved direct craft always competes with new recipes.
+            if entry.supplied and entry.onHand==0 and goal.spellID==r.spellID
+                and goal.visitedParts and next(goal.visitedParts) then return {entry} end
             entries[#entries+1]=entry
         end
     end
@@ -14,33 +18,26 @@ end
 
 -- Score the known recipes at each future rank using the same prices and stock
 -- snapshot. Only a change of recipe ends the step; color changes affect quantity.
-local function forecast(entries,rank,target,fast,preferred,holdUntil)
+local function forecast(entries,rank,target,fast,preferred)
     local scores={}
     for i,entry in ipairs(entries) do
-        scores[i]={recipe=entry.recipe,cost=entry.cost,outOfPocket=entry.outOfPocket}
+        scores[i]={recipe=entry.recipe,cost=entry.cost,outOfPocket=entry.outOfPocket,onHand=entry.onHand}
     end
     local stage,crafts=nil,0
     for skill=rank,target-1 do
-        local best,picked
+        local best
         for i,entry in ipairs(entries) do
             local p=S.ForecastTrainingChance(entry,skill)
             if p then
                 local score=scores[i]
                 S.ScoreTraining(score,p)
-                if not best or S.TrainingLess(score,best,fast) then best=score end
-                if score.recipe.spellID==preferred then picked=score end
+                if not best or S.TrainingLess(score,best,fast,preferred) then best=score end
             end
         end
-        -- Honor a deliberately selected alternative through its current band.
-        if skill==rank and picked and picked~=best and not holdUntil then
-            holdUntil=target
-            for _,threshold in ipairs(picked.recipe.thresholds or {}) do
-                if threshold>rank then holdUntil=math.min(holdUntil,threshold) end
-            end
-        end
-        if picked and (skill==rank or (holdUntil and skill<holdUntil)) then best=picked end
         if not best or (stage and stage.recipe~=best.recipe) then break end
-        if not stage then stage={recipe=best.recipe,chance=best.chance,entries=entries,target=target} end
+        if not stage then
+            stage={recipe=best.recipe,chance=best.chance,entries=entries,target=target,onHand=best.onHand}
+        end
         crafts=crafts+1/best.pointsPerCraft
         stage.to=skill+1
     end
@@ -100,37 +97,19 @@ function S.TrainingAttempt(goal,rows,readOnly)
     local entries=candidates(goal,rows)
     -- When working in another book the previous live difficulty can be the only estimate.
     if milestone and goal.stepChance then
-        local found=false
-        for _,entry in ipairs(entries) do if entry.recipe.spellID==preferred then found=true; break end end
-        if not found then
         for _, r in ipairs(rows) do
-            if r.spellID == preferred and r.known and not r.live then
-                entries[#entries+1] = {recipe=r,chance=goal.stepChance}; break
+            if r.spellID==preferred and r.known and not r.live and not r.thresholds
+                and not r.manual and r.itemID and not r.cooldownAt then
+                entries[#entries+1]={recipe=r,chance=goal.stepChance}
+                break
             end
         end
-        end
     end
-    -- A saved milestone describes the previous plan, not a recipe lock.
-    -- Keep a supplied subcraft chain intact. Otherwise use the best available
-    -- skill-up before requesting materials for a recipe we can no longer make.
-    local stocked
-    if not goal.fast and not goal.preferAltStock then
-        local current
-        for _,entry in ipairs(entries) do
-            if entry.recipe.spellID==preferred then current=entry end
-            if not stocked and (entry.onHand or 0)>0 then stocked=entry end
-        end
-        if current and current.supplied then
-            stocked=(current.onHand or 0)>0 and current or nil
-        elseif stocked then
-            preferred,milestone=stocked.recipe.spellID,nil
-        end
-    end
-    local stage=forecast(entries,rank,math.min(cap,goal.targetRank),goal.fast,preferred,milestone)
-    if stage and stocked and stage.recipe==stocked.recipe and stocked.onHand<stage.count then
-        -- A partial batch has no reliable end rank. Re-evaluate after it
-        -- finishes before projecting more purchases or reserving materials.
-        stage.count,stage.limited=stocked.onHand,true
+    -- Re-score saved steps too. A milestone tracks progress, not a recipe lock.
+    local stage=forecast(entries,rank,math.min(cap,goal.targetRank),goal.fast,preferred)
+    if stage and (stage.onHand or 0)>0 and stage.onHand<stage.count then
+        -- Re-evaluate after spending this batch before projecting purchases.
+        stage.count,stage.limited=stage.onHand,true
     end
     if not stage then return nil,progress .. " · Open the profession to check its recipes or learn another skill-up." end
     -- Older saved goals recorded a completed step for each landmark, including
@@ -305,6 +284,7 @@ if CreateFrame then
 end
 
 function S.RememberTrainingStep(goal,stage)
+    if goal.spellID~=stage.recipe.spellID then goal.visitedParts=nil end
     if stage.limited then
         goal.spellID,goal.stepName,goal.milestone,goal.stepChance=nil,nil,nil,nil
         goal.visitedParts=nil

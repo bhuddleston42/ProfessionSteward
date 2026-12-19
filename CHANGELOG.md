@@ -1,3 +1,7 @@
+## 0.8.0
+
+- Use the mouse wheel to page through recipes. Training updates when you learn recipes, uses carried materials for eligible skill-ups and explains gray recipes. Hover over the broker for profession ranks, training requirements, nearby capital trainers and work in progress.
+
 ## 0.7.0
 
 - Check how many crafts your bags support in the recipe list. Select a recipe to see counts per reagent and use Create all for a full batch. Known recipes show difficulty in orange, yellow, green or gray. Training updates its material requirements as each craft finishes.
