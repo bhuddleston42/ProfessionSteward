@@ -23,3 +23,7 @@ The capital trainer lookup uses rank information from SkillUpForever and NPC loc
 Open **Profiles** to save trainer reminders. Each character starts with a separate profile. Choose a profile under **Current profile** to share future edits. **Copy from** replaces the active settings once. Use **Save as** first if you want a separate copy. Switching profiles takes effect in game.
 
 Only trainer reminders transfer. Projects, orders and recipe progress stay here.
+
+## UI support
+
+The crafting window automatically matches **Daylight**, **Ellesmere UI** or **ForeverForge UI**, from recipe text to buttons and panels. With the standard **Blizzard UI**, it uses Blizzard styling. You can switch back to your usual crafting window with **Use original window**.
