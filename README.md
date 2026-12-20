@@ -10,6 +10,10 @@ Scroll the mouse wheel over the recipe list to change pages. The list shows diff
 
 **Help alts** uses Alt Steward's recorded characters to suggest crafts. With Mail Steward, you can request missing materials from an alt.
 
+**Profession icons in your bags** show which materials the next step of an active project needs. If several professions need the same material, the icon shows which one has the most reserved. With Bag Steward, spare stacks stay unmarked. You can turn the icons off in **Settings → AddOns → Profession Steward**.
+
+Idea shamelessly stolen from [Glowey’s Recipes](https://www.curseforge.com/wow/addons/daylight-recipes). Thanks, [Glowey](https://www.curseforge.com/members/glowey_)! Check out [Glowey’s Fishing](https://www.curseforge.com/wow/addons/daylight-fishing) too.
+
 ### What's a broker?
 
 Hover over **Profession Steward** on your data bar to see your profession ranks, when you can train next and up to four projects in progress. With trainer reminders enabled, the tooltip names nearby capital trainers who can teach you the next rank. Left-click to open crafting. Right-click for settings.
@@ -22,9 +26,9 @@ The capital trainer lookup uses rank information from SkillUpForever and NPC loc
 
 ## Named settings profiles
 
-Open **Profiles** to save trainer reminders. Each character starts with a separate profile. Choose a profile under **Current profile** to share future edits. **Copy from** replaces the active settings once. Use **Save as** first if you want a separate copy. Switching profiles takes effect in game.
+Open **Profiles** to save your trainer reminder and bag icon settings. Each character starts with a separate profile. Choose a profile under **Current profile** to share future edits. **Copy from** replaces the active settings once. Use **Save as** first if you want a separate copy. Switching profiles takes effect in game.
 
-Only trainer reminders transfer. Projects, orders and recipe progress stay here.
+Projects, orders and recipe progress stay with each character.
 
 ## UI support
 

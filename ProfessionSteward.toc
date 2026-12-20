@@ -2,7 +2,7 @@
 ## Title: Profession Steward
 ## Notes: Craft items step by step, skill up, and help your alts.
 ## Author: Baraius
-## Version: 0.8.0
+## Version: 0.9.0
 ## IconTexture: Interface\Icons\Trade_Engineering
 ## SavedVariables: ProfessionStewardDemandDB, ProfessionStewardProfilesDB
 ## SavedVariablesPerCharacter: ProfessionStewardProjects, ProfessionStewardRecipeBook, ProfessionStewardReminders
@@ -19,6 +19,7 @@ Projects.lua
 Training.lua
 CityTrainers.lua
 TrainerReminders.lua
+MaterialBadges.lua
 Appearance.lua
 Window.lua
 Libs\StewardProfiles.lua

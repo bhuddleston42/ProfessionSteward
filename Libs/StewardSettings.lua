@@ -22,6 +22,7 @@ end
 
 local function validate(values)
     if type(values) ~= "table" then return false end
+    if spec.upgrade then spec.upgrade(values) end
     for key in pairs(values) do if spec.defaults[key] == nil then return false end end
     for key, default in pairs(spec.defaults) do
         if not valid(key, values[key], default) then return false end
@@ -46,6 +47,7 @@ local function capture()
 end
 
 local function apply(_, values)
+    if spec.upgrade then spec.upgrade(values) end
     local old = read()
     for key, value in pairs(values) do
         if old[key] ~= value then

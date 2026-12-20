@@ -1,3 +1,7 @@
+## 0.9.0
+
+- Profession icons mark bag stacks needed by your active projects. The broker separates skill caps from training targets and shows the next First Aid training requirement.
+
 ## 0.8.0
 
 - Use the mouse wheel to page through recipes. Training updates when you learn recipes, uses carried materials for eligible skill-ups and explains gray recipes. Hover over the broker for profession ranks, training requirements, nearby capital trainers and work in progress.

@@ -176,7 +176,7 @@ local function collectDemand(includeLater,previous)
         local later={}
         for _,w in ipairs(work) do
             local plan=planMaterials(w.recipe,w.count,w.goal.preferAltStock==true,w.goal.trainingLine)
-            local part={recipe=w.recipe.name,to=w.stage and w.stage.to,materials={}}
+            local part={recipe=w.recipe.name,line=w.recipe.line,to=w.stage and w.stage.to,materials={}}
             for id,n in pairs(plan.bagUsed or {}) do
                 part.materials[id]={have=n,need=n,shortfall=0}
             end
@@ -242,6 +242,7 @@ local function publishDemand()
     if bank and bank.RecordProjectDemand then
         bank.RecordProjectDemand(guid,record,next(record.projects)~=nil or hadProjects)
     end
+    if S.UpdateMaterialBadges then S.UpdateMaterialBadges(record) end
     return record
 end
 

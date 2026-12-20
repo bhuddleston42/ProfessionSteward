@@ -52,9 +52,9 @@ function GetProfessionInfo(i)
 end
 local text=hover()
 assert(has(text,"Profession Steward") and not has(hover(true),"Profession Steward"))
-assert(has(text,"|T123:15:15|t Alchemy 19/75   ·   At 50"))
+assert(has(text,"Profession Skill / cap") and text:match("|T123:15:15|t Alchemy [^\n]*Train at 50[^\n]* 19/75\n"))
 assert(has(text,"Gardening 36/75\n") and has(text,"Gardening")<has(text,"First Aid"))
-assert(has(text,"First Aid 75/75   ·   Train now") and has(text,"Shaina Fuller"))
+assert(text:match("First Aid [^\n]*Train now[^\n]* 75/75\n") and has(text,"Shaina Fuller"))
 assert(not ProfessionStewardReminders and not ProfessionStewardProjects)
 rows[4][3]=50
 assert(has(hover(),"Level 10") and not has(hover(),"Lilyssia"))
@@ -74,14 +74,30 @@ ProfessionStewardProjects={
     {name="Gloves",count=1},{name="Boots",count=2},{name="Hat",count=3},
 }
 text=hover()
-assert(has(text,"Bandages (Example) 3 crafts left") and has(text,"Alchemy training 50/75"))
+assert(has(text,"Bandages (Example) 3 crafts left") and has(text,"Alchemy training Goal 75 · 25 left"))
 assert(not has(text,"Done") and not has(text,"Completed training"))
 assert(has(text,"Gloves 1 craft left") and has(text,"and 1 more") and not has(text,"Hat"))
 assert(#ProfessionStewardProjects==7 and ProfessionStewardProjects[1].count==3)
 rows[4][3],rows[4][4]=100,150
-assert(has(hover(),"At 125") and not has(hover(),"Alchemy training"))
+assert(has(hover(),"Train at 125") and not has(hover(),"Alchemy training"))
 rows[4][3],rows[4][4]=300,300
 assert(has(hover(),"Alchemy 300/300\n"))
+rows[8][3],rows[8][4]=70,150
+ProfessionStewardProjects={{name="First Aid training",trainingLine=129,targetRank=75}}
+text=hover()
+assert(text:match("First Aid [^\n]*Book at 125[^\n]* 70/150\n"))
+assert(has(text,"First Aid training Goal 75 · 5 left") and not has(text,"70/75"))
+assert(ProfessionStewardProjects[1].targetRank==75)
+rows[8][3]=125
+assert(has(hover(),"Use book") and not has(hover(),"First Aid training"))
+rows[8][3],rows[8][4]=170,225
+assert(has(hover(),"Quest at 225"))
+rows[8][3]=225
+assert(has(hover(),"Level 35"))
+level=35
+assert(has(hover(),"Start quest"))
+rows[8]=nil
+assert(has(hover(),"First Aid training Goal 75"))
 local opens=0
 S.Open=function() opens=opens+1 end
 broker.OnClick(nil,"RightButton")

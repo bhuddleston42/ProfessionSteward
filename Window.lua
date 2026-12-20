@@ -685,7 +685,7 @@ local function layout(focus, w, h)
     V.refresh:SetShown(not focus)
 end
 
-local function trainingIcon(lineID)
+function S.TrainingIcon(lineID)
     if not lineID then return end
     local texture=C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillTexture
     if texture then
@@ -745,7 +745,7 @@ redraw = function()
         btn.capacity:Hide()
         if row then
             local r = row.recipe
-            local icon = trainingIcon(row.data.trainingLine)
+            local icon = S.TrainingIcon(row.data.trainingLine)
                 or (r and r.itemID and C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(r.itemID))
             if not icon and r and C_Spell and C_Spell.GetSpellTexture then icon=C_Spell.GetSpellTexture(r.spellID) end
             btn.icon:SetTexture(icon or [[Interface\Icons\INV_Misc_Book_09]])
@@ -1071,6 +1071,26 @@ end
 
 -- Read only the live skill lines and tracked goals. Hovering must not open a
 -- recipe book, run the planner, or consume a capital reminder.
+-- Book and quest ranks are separate from city trainer reminders.
+-- Forever rank requirements from RankBooks and RankQuests in SkillUpForever.
+local bookLevels = { [129]=0, [185]=0, [356]=20 }
+local function trainingHint(line, rank, cap, level)
+    local required = S.trainerLevels[line] and S.trainerLevels[line][cap]
+    local threshold, method, action = cap-25, "Train", "Train now"
+    if not required then
+        if cap==150 and bookLevels[line] then
+            required,threshold,method,action = bookLevels[line],125,"Book","Use book"
+        elseif cap==225 and (line==129 or line==185) then
+            required,threshold,method,action = 35,225,"Quest","Start quest"
+        else
+            return
+        end
+    end
+    if rank < threshold then return "|cff8cd4ff"..method.." at "..threshold.."|r" end
+    if level < required then return "|cffffbd4dLevel "..required.."|r" end
+    return "|cff66ff8c"..action.."|r", method=="Train"
+end
+
 local function brokerRanks(tip)
     local skills = S.ProfessionRows()
     local ranks, trainers = {}, {}
@@ -1079,35 +1099,22 @@ local function brokerRanks(tip)
     if #skills == 0 then
         tip:AddLine("No profession ranks available.", .75, .75, .75)
     else
-        tip:AddDoubleLine("Profession", "Skill  /  Next training", .4,.85,1, .4,.85,1)
+        tip:AddDoubleLine("Profession", "Skill / cap", .4,.85,1, .4,.85,1)
     end
     for _, p in ipairs(skills) do
         local name = p.name
         if p.icon and p.icon ~= 0 then name = ("|T%s:15:15|t %s"):format(p.icon, name) end
         local status = ("%d/%d"):format(p.rank, p.cap)
-        local r,g,b = 1,1,1
         local line = p.line
         if line then ranks[line] = p.rank end
-        local required = S.trainerLevels[line] and S.trainerLevels[line][p.cap]
-        if required then
-            -- The rank trainings in CityTrainers use 50, 125 and 200 base skill.
-            local threshold = p.cap - 25
-            if p.rank < threshold then
-                status = status .. "   ·   At " .. threshold
-                r,g,b = .55,.83,1
-            elseif level < required then
-                status = status .. "   ·   Level " .. required
-                r,g,b = 1,.74,.3
-            else
-                status = status .. "   ·   Train now"
-                r,g,b = .4,1,.55
-                local npc = city and S.cityTrainers[city][line] and S.cityTrainers[city][line][p.cap]
-                if npc then trainers[#trainers+1] = {p.name, npc} end
-            end
-        elseif p.rank >= p.cap then
-            r,g,b = 1,.82,.35
+        local hint, trainable = trainingHint(line,p.rank,p.cap,level)
+        if hint then name = name .. "  " .. hint end
+        if trainable and city then
+            local npc = S.cityTrainers[city][line] and S.cityTrainers[city][line][p.cap]
+            if npc then trainers[#trainers+1] = {p.name, npc} end
         end
-        tip:AddDoubleLine(name, status, 1,1,1, r,g,b)
+        local capped = p.rank >= p.cap
+        tip:AddDoubleLine(name, status, 1,1,1, 1,capped and .82 or 1,capped and .35 or 1)
     end
     if #trainers > 0 then
         tip:AddLine(" ")
@@ -1125,7 +1132,9 @@ local function brokerProjects(tip, ranks)
         if goal.trainingLine and goal.targetRank then
             local rank = ranks[goal.trainingLine]
             if not rank or rank < goal.targetRank then
-                progress = rank and ("%d/%d"):format(rank, goal.targetRank) or "Target " .. goal.targetRank
+                -- The saved goal can be lower than the live cap after training.
+                progress = "Goal " .. goal.targetRank
+                if rank then progress = progress .. " · " .. (goal.targetRank-rank) .. " left" end
             end
         elseif goal.count and goal.count > 0 then
             progress = goal.count == 1 and "1 craft left" or goal.count .. " crafts left"
@@ -1193,7 +1202,18 @@ local function register()
         label(page, "GameFontHighlight", "Show a trainer reminder when a profession is capped in a capital", 50, -98, 470, pale)
         toggle:SetScript("OnShow", function(self) self:SetChecked(S.TrainerRemindersEnabled()) end)
         toggle:SetScript("OnClick", function(self) S.SetTrainerReminders(self:GetChecked() == true) end)
-        page.OnDefault = function() S.SetTrainerReminders(true); toggle:SetChecked(true) end
+        local marks = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
+        S.materialToggle = marks
+        marks:SetPoint("TOPLEFT",16,-120)
+        label(page,"GameFontHighlight","Mark reserved materials in bags with profession icons",50,-130,470,pale)
+        label(page,"GameFontHighlightSmall","Idea shamelessly stolen from Glowey's Recipes. Thanks, Glowey!",50,-152,490,muted)
+        marks:SetScript("OnShow",function(self) self:SetChecked(S.MaterialBadgesEnabled()) end)
+        marks:SetScript("OnClick",function(self) S.SetMaterialBadges(self:GetChecked()==true) end)
+        page.OnDefault = function()
+            S.SetTrainerReminders(true)
+            toggle:SetChecked(true)
+            S.SetMaterialBadges(true)
+        end
         category = Settings.RegisterCanvasLayoutCategory(page, "Profession Steward")
         Settings.RegisterAddOnCategory(category)
     end
@@ -1202,7 +1222,7 @@ local function register()
         api.RegisterTab("skillSteward", "Profession Steward", function(doc)
             local buttons = {{text = "Open Profession Steward", onClick = S.Open}}
             if category and Settings.OpenToCategory then
-                buttons[#buttons+1] = {text="Reminder settings", onClick=function() Settings.OpenToCategory(category:GetID()) end}
+                buttons[#buttons+1] = {text="Settings", onClick=function() Settings.OpenToCategory(category:GetID()) end}
             end
             if S.ShowProfiles then buttons[#buttons+1]={text="Profiles",onClick=S.ShowProfiles} end
             doc:Buttons(buttons)
@@ -1211,6 +1231,7 @@ local function register()
     SLASH_PROFESSIONSTEWARD1 = "/professionsteward"
     SlashCmdList.PROFESSIONSTEWARD = S.Open
     registerBroker(category)
+    if S.RegisterMaterialBadges then S.RegisterMaterialBadges() end
 end
 
 local watched={}
