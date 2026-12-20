@@ -14,7 +14,8 @@ local function fire(event,...)
     while #timers>0 do table.remove(timers,1)() end
 end
 SlashCmdList={}
-for _,file in ipairs({"Planner","Projects","Training","Window"}) do
+-- Window construction and recipe refresh are exercised in tests/window.lua.
+for _,file in ipairs({"Planner","Projects","Training"}) do
     assert(loadfile(root.."/"..file..".lua"))("ProfessionSteward",S)
 end
 local rank,cloth,open,learned=40,18,true,false
@@ -68,7 +69,6 @@ assert(pick(false)==3275,"still use the last cloth before shopping")
 cloth=0
 assert(pick(false)==3275,"respect lower expected purchase cost when both require shopping")
 cloth=18
-assert(frames[#frames].events.NEW_RECIPE_LEARNED,"the open window must observe learning directly")
 fire("TRADE_SKILL_CLOSE")
 open=false
 assert(pick(false)==3276,"keep the updated recipe when the book closes")

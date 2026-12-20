@@ -88,7 +88,7 @@ function S.AltReadiness(recipes)
                             if recipient.character.guid == upgrade.guid then c = recipient.character; break end
                         end
                         local skill = skillFor(c,recipe.line)
-                        local detail = ("Level %d · %s %d → %d · %s"):format(c.level,skill.name,skill.rank,
+                        local detail = ("Level %d · %s %d to %d · %s"):format(c.level,skill.name,skill.rank,
                             recipe.requiredSkill,equipmentReason(A,upgrade))
                         record[key] = advice("skill",recipe,c,c.name.." · "..info.name,detail)
                         record[key].gain, record[key].profession = upgrade.gain, skill.name
@@ -176,7 +176,7 @@ function S.AltCrafts(recipes)
         stock[c.guid]={ids=ids,at=at,have=have,unresolved=unresolved}
     end
     for _,order in ipairs(MailStewardOrderAPI and MailStewardOrderAPI.OpenOrders and MailStewardOrderAPI.OpenOrders() or {}) do
-        if order.fulfiller and byGUID[order.requesterGUID] and order.kind~="shopping" and (order.remaining or 0)>0 then
+        if order.fulfiller and byGUID[order.requesterGUID] and order.kind~="shopping" and order.kind~="craftSupply" and (order.remaining or 0)>0 then
             local key=order.requesterGUID..":"..order.itemID
             orders[key]=(orders[key] or 0)+math.max(0,order.remaining-(order.carried or 0)-(order.staged or 0))
             if classify then

@@ -179,7 +179,7 @@ function S.OpenBook(line, name, browsing)
     local ts = C_TradeSkillUI
     if ts and ts.OpenTradeSkill and line then
         local ok, opened = pcall(ts.OpenTradeSkill, line)
-        if ok and opened ~= false then return "" end
+        if ok and opened ~= false then return "",line end
     end
     return "Open " .. (line == 186 and "Smelting" or name) .. " from your spellbook" ..
         (browsing and "." or ", then choose Next.")
@@ -205,6 +205,7 @@ function S.WorkStep(goal, recipe, selectedID, useAlts)
         if not fresh then return why end
         if fresh.spellID ~= recipe.spellID then return "The training recommendation changed. Review the next step." end
         recipe = fresh
+        if stage.bagOnly then useAlts=false end
         S.RememberTrainingStep(goal,stage)
     elseif goal.spellID ~= recipe.spellID then return "The crafting steps have changed." end
     local plan = S.Plan(recipe, stage and stage.count or goal.count, useAlts, rows)

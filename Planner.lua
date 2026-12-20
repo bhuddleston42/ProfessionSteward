@@ -216,7 +216,8 @@ local function recipeRow(id, data, entry, skills)
     elseif type(thresholds)=="table" and thresholds[1] and thresholds[1]>0 then
         required=thresholds[1]
     end
-    return { spellID=id, itemID=item, name=name or (item and itemName(item)) or ("Recipe #" .. id),
+    local outputLink = link and item and tonumber(link:match("item:(%d+)")) == item and link or nil
+    return { spellID=id, itemID=item, outputLink=outputLink, name=name or (item and itemName(item)) or ("Recipe #" .. id),
         profession=skill.name or lineNames[line] or ("Profession #" .. tostring(line)), line=line,
         known=entry ~= nil, yield=math.max(1,yield or 1), reagents=mats, manual=manual,
         skill=skill.rank, cap=skill.maximum, thresholds=thresholds,
@@ -376,6 +377,10 @@ local function marketPrice(api,id)
     if value then return value,"TSM" end
     local auction = Auctionator and Auctionator.API and Auctionator.API.v1
     return price(auction and auction.GetAuctionPriceByItemID,"ProfessionSteward",id),"Auctionator"
+end
+
+function S.MarketPrice(id)
+    return marketPrice(provider(),id)
 end
 
 function S.CraftProfit(recipe)
@@ -627,7 +632,10 @@ end
 
 function S.TrainingLess(a,b,fast,preferred)
     local readyA,readyB=(a.onHand or 0)>0,(b.onHand or 0)>0
-    if not fast and readyA~=readyB then return readyA end
+    if not fast then
+        if readyA~=readyB then return readyA end
+        if (not not a.supplied)~=(not not b.supplied) then return a.supplied == true end
+    end
     -- When both casts are already paid for, favor the better skill gain
     -- before comparing the replacement value of carried materials.
     if (fast or (readyA and readyB)) and a.pointsPerCraft~=b.pointsPerCraft then
@@ -663,10 +671,11 @@ function S.Training(profession,rows,fast,useAlts)
                 local total=build(r,1,ctx,false,false)
                 local actual=build(r,1,ctx,true,useAlts)
                 local entry={recipe=r,cost=total.cost,outOfPocket=actual.purchaseCost}
-                -- The price quote can be zero for an alt order or a free
-                -- subcraft. Only count direct casts from physical bags here.
-                if not fast and not useAlts and not r.manual and r.itemID and #r.reagents>0
-                    and #actual.issues==0 and #actual.missing==0 then
+                -- An alt can supply an intermediate even when we could make
+                -- it locally. Check our own bags independently of that option.
+                local localPlan = useAlts and not fast and build(r,1,ctx,true,false) or actual
+                if not fast and not r.manual and r.itemID and #r.reagents>0
+                    and #localPlan.issues==0 and #localPlan.missing==0 then
                     local required={}
                     for _,m in ipairs(r.reagents) do
                         required[m.itemID]=(required[m.itemID] or 0)+m.count
@@ -677,6 +686,7 @@ function S.Training(profession,rows,fast,useAlts)
                     end
                     entry.onHand=n
                     entry.supplied=true
+                    entry.outOfPocket=0
                 end
                 S.ScoreTraining(entry,p)
                 out[#out+1]=entry

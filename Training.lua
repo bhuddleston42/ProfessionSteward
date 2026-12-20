@@ -6,10 +6,6 @@ local function candidates(goal,rows)
     for _, entry in ipairs(S.Training(goal.trainingLine,rows,goal.fast,goal.preferAltStock == true)) do
         local r = entry.recipe
         if r.line == goal.trainingLine and r.known and r.itemID and not r.manual then
-            -- Finish an in-progress component chain if it still needs no
-            -- purchases. A saved direct craft always competes with new recipes.
-            if entry.supplied and entry.onHand==0 and goal.spellID==r.spellID
-                and goal.visitedParts and next(goal.visitedParts) then return {entry} end
             entries[#entries+1]=entry
         end
     end
@@ -21,7 +17,7 @@ end
 local function forecast(entries,rank,target,fast,preferred)
     local scores={}
     for i,entry in ipairs(entries) do
-        scores[i]={recipe=entry.recipe,cost=entry.cost,outOfPocket=entry.outOfPocket,onHand=entry.onHand}
+        scores[i]={recipe=entry.recipe,cost=entry.cost,outOfPocket=entry.outOfPocket,onHand=entry.onHand,supplied=entry.supplied}
     end
     local stage,crafts=nil,0
     for skill=rank,target-1 do
@@ -36,7 +32,7 @@ local function forecast(entries,rank,target,fast,preferred)
         end
         if not best or (stage and stage.recipe~=best.recipe) then break end
         if not stage then
-            stage={recipe=best.recipe,chance=best.chance,entries=entries,target=target,onHand=best.onHand}
+            stage={recipe=best.recipe,chance=best.chance,entries=entries,target=target,onHand=best.onHand,bagOnly=best.supplied}
         end
         crafts=crafts+1/best.pointsPerCraft
         stage.to=skill+1
@@ -107,9 +103,11 @@ function S.TrainingAttempt(goal,rows,readOnly)
     end
     -- Re-score saved steps too. A milestone tracks progress, not a recipe lock.
     local stage=forecast(entries,rank,math.min(cap,goal.targetRank),goal.fast,preferred)
-    if stage and (stage.onHand or 0)>0 and stage.onHand<stage.count then
-        -- Re-evaluate after spending this batch before projecting purchases.
-        stage.count,stage.limited=stage.onHand,true
+    if stage and stage.bagOnly then
+        -- Direct casts can use the full batch. For a component chain only
+        -- one finished craft is proven affordable. Recheck after each part.
+        local available = math.max(1,stage.onHand)
+        if available<stage.count then stage.count,stage.limited=available,true end
     end
     if not stage then return nil,progress .. " · Open the profession to check its recipes or learn another skill-up." end
     -- Older saved goals recorded a completed step for each landmark, including
@@ -175,7 +173,7 @@ local function collectDemand(includeLater,previous)
     while #work>0 do
         local later={}
         for _,w in ipairs(work) do
-            local plan=planMaterials(w.recipe,w.count,w.goal.preferAltStock==true,w.goal.trainingLine)
+            local plan=planMaterials(w.recipe,w.count,w.goal.preferAltStock==true and not (w.stage and w.stage.bagOnly),w.goal.trainingLine)
             local part={recipe=w.recipe.name,line=w.recipe.line,to=w.stage and w.stage.to,materials={}}
             for id,n in pairs(plan.bagUsed or {}) do
                 part.materials[id]={have=n,need=n,shortfall=0}
@@ -272,7 +270,7 @@ end
 S.OnMaterialPlansChanged(queueDemand)
 if CreateFrame then
     local events=CreateFrame("Frame")
-    for _,event in ipairs({"PLAYER_LOGIN","PLAYER_LOGOUT","PLAYER_ENTERING_WORLD","BAG_UPDATE_DELAYED",
+    for _,event in ipairs({"PLAYER_LOGIN","PLAYER_LOGOUT","PLAYER_ENTERING_WORLD","BAG_UPDATE","BAG_UPDATE_DELAYED",
         "SKILL_LINES_CHANGED","TRADE_SKILL_LIST_UPDATE","TRADE_SKILL_DATA_SOURCE_CHANGED","NEW_RECIPE_LEARNED"}) do
         events:RegisterEvent(event)
     end

@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: Profession Steward
-## Notes: Craft items step by step, skill up, and help your alts.
+## Notes: Craft from your bags, plan skill-ups, disenchant spare gear and help your alts.
 ## Author: Baraius
-## Version: 0.9.0
+## Version: 0.10.0
 ## IconTexture: Interface\Icons\Trade_Engineering
 ## SavedVariables: ProfessionStewardDemandDB, ProfessionStewardProfilesDB
 ## SavedVariablesPerCharacter: ProfessionStewardProjects, ProfessionStewardRecipeBook, ProfessionStewardReminders
@@ -21,6 +21,7 @@ CityTrainers.lua
 TrainerReminders.lua
 MaterialBadges.lua
 Appearance.lua
+Disenchant.lua
 Window.lua
 Libs\StewardProfiles.lua
 Libs\StewardSettings.lua

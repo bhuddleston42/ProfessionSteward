@@ -1,3 +1,12 @@
+## 0.10.0
+
+- Open Disenchant from the Craft page or Shift-click the broker. Preview one item at a time, skip gear and filter by quality or binding. Ready only shows recipes you can make now. Switching professions opens the right book, and training rechecks skills and materials.
+- Profession Steward opens its own movable crafting window. Other recipe windows no longer determine its width.
+- Choosing another profession opens its recipes and keeps unfinished projects saved. Using Next to make a component in a different profession keeps the project in view.
+
+- Bag changes update the materials review, recipe counts and training plan. Lowest spend uses available skill-ups before shopping, even with alt stock enabled.
+- Hover over a recipe icon to compare the finished item with your equipment. Help alts shows the remaining items for craft orders placed through Alt Steward.
+
 ## 0.9.0
 
 - Profession icons mark bag stacks needed by your active projects. The broker separates skill caps from training targets and shows the next First Aid training requirement.
