@@ -582,10 +582,11 @@ end
 -- later stage; items being made for a fixed project belong to that project.
 function S.ProjectMaterialPlanner(rows)
     local ctx,pool=context(rows,true),{stock={},alts={},made={}}
-    return function(recipe,count,useAlts,training)
+    return function(recipe,count,useAlts,training,expectedCrafts)
         local plan=build(recipe,count,ctx,true,useAlts,pool)
         if training and recipe.itemID and #plan.issues==0 then
-            pool.made[recipe.itemID]=(pool.made[recipe.itemID] or 0)+count*(recipe.yield or 1)
+            -- Spare materials are not promised output for a later step.
+            pool.made[recipe.itemID]=(pool.made[recipe.itemID] or 0)+(expectedCrafts or count)*(recipe.yield or 1)
         end
         return plan
     end

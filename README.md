@@ -8,7 +8,11 @@ Profession Steward works on its own with the standard WoW UI. Drag the header to
 
 ![Cooking in Daylight with enough meat for 22 crafts and the Create all button](assets/cooking-daylight.png)
 
-**Skill up** builds a training plan around your current skill and goal. The plan updates when you learn recipes. Lowest spend favors skill-ups you can make from your bags. Gray recipes remain available for crafting. Work through batches and return to **In Progress** to pick up where you left off. When you reach a profession cap, a personal reminder can point you to a trainer who teaches the next rank in the capital you're visiting. You can turn reminders off in **Settings → AddOns → Profession Steward**.
+**Skill up** builds a training plan around your current skill and goal. The plan updates when you learn recipes. Lowest spend favors skill-ups you can make from your bags. Gray recipes remain available for crafting. Work through batches and return to **In Progress** to pick up where you left off.
+
+When skill gains are uncertain, **Get materials** includes supplies for extra attempts and shows how many. The estimate aims to cover about 9 out of 10 runs using the available recipe difficulty data. You can still run short. Craft batches use the average estimate and stop when you reach the step goal.
+
+When you reach a profession cap, a personal reminder can point you to a trainer who teaches the next rank in the capital you're visiting. You can turn reminders off in **Settings → AddOns → Profession Steward**.
 
 Hover over a recipe icon to inspect the finished item and compare it with your gear. Buying or receiving materials updates the open review. When you have everything, the crafting steps return automatically.
 

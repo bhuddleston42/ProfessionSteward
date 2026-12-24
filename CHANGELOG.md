@@ -1,3 +1,13 @@
+## 0.11.0
+
+### New
+
+- Open **What's New** in settings to read recent changes in game.
+
+### Improved
+
+- Skill-up shopping lists and orders include spare materials for missed skill-ups. The review shows how many extra attempts they cover. Your craft batch stays separate.
+
 ## 0.10.0
 
 - Open Disenchant from the Craft page or Shift-click the broker. Preview one item at a time, skip gear and filter by quality or binding. Ready only shows recipes you can make now. Switching professions opens the right book, and training rechecks skills and materials.

@@ -246,6 +246,13 @@ local function craftSteps(plan,covered,currentStep)
     end
 end
 
+local function reserveNote(stage)
+    if stage and stage.supplyCount and stage.supplyCount>stage.count then
+        local spare=stage.supplyCount-stage.count
+        line(("Includes materials for %d extra craft%s in case you miss skill-ups."):format(spare,spare==1 and "" or "s"),false,muted)
+    end
+end
+
 local function projectBody(row)
     local goal, recipe = row.data, row.recipe
     local stage, rows = nil,V.recipeRows
@@ -273,12 +280,17 @@ local function projectBody(row)
     if recipe then
         if stage and stage.bagOnly then useAlts=false end
         local plan = S.Plan(recipe, stage and stage.count or goal.count, useAlts,rows)
+        local supplies = plan
+        if stage and stage.supplyCount and stage.supplyCount>stage.count and #plan.missing>0 then
+            supplies=S.Plan(recipe,stage.supplyCount,useAlts,rows)
+        end
         if V.review and (#plan.missing==0 or V.review.spellID ~= recipe.spellID) then V.review=nil end
         if V.review then
-            local review = S.MaterialReview(plan.missing,useAlts)
+            local review = S.MaterialReview(supplies.missing,useAlts)
             review.spellID = recipe.spellID
             V.review = review
             line("Get materials", true)
+            reserveNote(stage)
             orderText(review)
             if #review.requests > 0 then action("Place reviewed orders", function()
                 local currentStage
@@ -289,14 +301,14 @@ local function projectBody(row)
                         V.review = nil; redraw(); message("Training changed. Review the current materials."); return
                     end
                 end
-                local current = S.Plan(recipe, currentStage and currentStage.count or goal.count, useAlts)
+                local current = S.Plan(recipe, currentStage and (currentStage.supplyCount or currentStage.count) or goal.count, useAlts)
                 local ok, why = S.PlaceMaterialOrders(review, current.missing)
                 V.review = nil
                 redraw()
                 message(why or (ok and "Orders placed." or "Review the current shortages again."))
             end,true) end
             action("Save Auctionator shopping list", function()
-                local current = S.Plan(recipe, stage and stage.count or goal.count, useAlts)
+                local current = S.Plan(recipe, stage and (stage.supplyCount or stage.count) or goal.count, useAlts)
                 local ok, why = S.SaveShoppingList(current.missing)
                 message(why or (ok and "Shopping list saved." or "Shopping list unavailable."))
             end)
@@ -375,7 +387,8 @@ local function projectBody(row)
         end
         for _, issue in ipairs(plan.issues or {}) do if type(issue) == "string" then line(issue, false, gold) end end
         if #plan.missing > 0 then
-            for _,m in ipairs(plan.missing) do
+            reserveNote(stage)
+            for _,m in ipairs(supplies.missing) do
                 local reason = #plan.steps>1 and (" for " .. m.forRecipes) or ""
                 line(("Need %d × %s%s"):format(m.count,m.name or ("Item " .. m.itemID),reason),false,muted)
             end
@@ -440,10 +453,11 @@ local function projectBody(row)
 end
 
 local function trainingMaterials(stage)
+    reserveNote(stage)
     for _,m in ipairs(capacity(stage.recipe).materials) do
         local name=m.name or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(m.itemID))
-        local need=m.count*stage.count
-        line(("%s  ·  %d in bags  /  %d needed for this batch"):format(name or ("Item "..m.itemID),m.held,need),
+        local need=m.count*(stage.supplyCount or stage.count)
+        line(("%s  ·  %d in bags  /  %d planned"):format(name or ("Item "..m.itemID),m.held,need),
             false,m.held>=need and mint or gold)
     end
 end
@@ -1418,6 +1432,10 @@ local function register()
         if S.ShowProfiles then
             local profiles=button(page,"Profiles",110,S.ShowProfiles)
             profiles:SetPoint("TOPLEFT",190,-53)
+        end
+        if S.ShowWhatsNew then
+            local news=button(page,"What's New",120,S.ShowWhatsNew)
+            news:SetPoint("TOPLEFT",310,-12)
         end
         label(page, "GameFontHighlight", "Show a trainer reminder when a profession is capped in a capital", 50, -98, 470, pale)
         toggle:SetScript("OnShow", function(self) self:SetChecked(S.TrainerRemindersEnabled()) end)

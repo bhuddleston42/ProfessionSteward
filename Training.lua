@@ -12,6 +12,23 @@ local function candidates(goal,rows)
     return entries
 end
 
+-- For a run of independent skill-up attempts, cdf[i] is the probability of
+-- reaching gain i with at most 'misses' failures. The previous column covers
+-- a miss at i, and the current column covers a success after gain i-1.
+-- Keep a 90th-percentile materials budget separate from the craft button.
+local function supplies(chances, average)
+    local cdf = {}
+    for misses=0,999-#chances do
+        local reached=1
+        for i,p in ipairs(chances) do
+            reached=p*reached+(1-p)*(cdf[i] or 0)
+            cdf[i]=reached
+        end
+        if reached>=0.90 then return math.max(average,#chances+misses) end
+    end
+    return 999
+end
+
 -- Score the known recipes at each future rank using the same prices and stock
 -- snapshot. Only a change of recipe ends the step; color changes affect quantity.
 local function forecast(entries,rank,target,fast,preferred)
@@ -20,6 +37,7 @@ local function forecast(entries,rank,target,fast,preferred)
         scores[i]={recipe=entry.recipe,cost=entry.cost,outOfPocket=entry.outOfPocket,onHand=entry.onHand,supplied=entry.supplied}
     end
     local stage,crafts=nil,0
+    local chances,nextGain={},rank
     for skill=rank,target-1 do
         local best
         for i,entry in ipairs(entries) do
@@ -34,10 +52,17 @@ local function forecast(entries,rank,target,fast,preferred)
         if not stage then
             stage={recipe=best.recipe,chance=best.chance,entries=entries,target=target,onHand=best.onHand,bagOnly=best.supplied}
         end
-        crafts=crafts+1/best.pointsPerCraft
+        if skill>=nextGain then
+            chances[#chances+1]=best.chance
+            crafts=crafts+1/best.chance
+            nextGain=skill+math.max(1,tonumber(best.recipe.live and best.recipe.live.numSkillUps) or 1)
+        end
         stage.to=skill+1
     end
-    if stage then stage.count=math.min(999,math.ceil(crafts-1e-9)) end
+    if stage then
+        stage.count=math.min(999,math.ceil(crafts-1e-9))
+        stage.supplyCount=supplies(chances,stage.count)
+    end
     return stage
 end
 
@@ -74,6 +99,7 @@ function S.TrainingAttempt(goal,rows,readOnly)
             local remaining={}
             for k,v in pairs(stage) do remaining[k]=v end
             remaining.count=stage.count-running.done
+            remaining.supplyCount=(stage.supplyCount or stage.count)-running.done
             stage=remaining
         end
         return stage.recipe,progress,stage
@@ -108,6 +134,7 @@ function S.TrainingAttempt(goal,rows,readOnly)
         -- one finished craft is proven affordable. Recheck after each part.
         local available = math.max(1,stage.onHand)
         if available<stage.count then stage.count,stage.limited=available,true end
+        stage.supplyCount=math.min(available,stage.supplyCount)
     end
     if not stage then return nil,progress .. " · Open the profession to check its recipes or learn another skill-up." end
     -- Older saved goals recorded a completed step for each landmark, including
@@ -151,7 +178,7 @@ local function collectDemand(includeLater,previous)
             complete=rank and rank>=goal.targetRank
             local reason
             recipe,reason,stage=S.TrainingAttempt(goal,rows,true)
-            count=stage and stage.count
+            count=stage and (stage.supplyCount or stage.count)
         else
             recipe,count=bySpell[goal.spellID],goal.count
         end
@@ -173,7 +200,7 @@ local function collectDemand(includeLater,previous)
     while #work>0 do
         local later={}
         for _,w in ipairs(work) do
-            local plan=planMaterials(w.recipe,w.count,w.goal.preferAltStock==true and not (w.stage and w.stage.bagOnly),w.goal.trainingLine)
+            local plan=planMaterials(w.recipe,w.count,w.goal.preferAltStock==true and not (w.stage and w.stage.bagOnly),w.goal.trainingLine,w.stage and w.stage.count)
             local part={recipe=w.recipe.name,line=w.recipe.line,to=w.stage and w.stage.to,materials={}}
             for id,n in pairs(plan.bagUsed or {}) do
                 part.materials[id]={have=n,need=n,shortfall=0}
@@ -194,7 +221,7 @@ local function collectDemand(includeLater,previous)
             if includeLater and w.stage and w.stage.to<w.stage.target then
                 local following=S.FollowingStep(w.goal,w.stage)
                 if following and following.to>w.stage.to then
-                    w.recipe,w.count,w.stage=following.recipe,following.count,following
+                    w.recipe,w.count,w.stage=following.recipe,following.supplyCount or following.count,following
                     later[#later+1]=w
                 else
                     w.entry.partial=true
