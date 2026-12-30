@@ -49,3 +49,7 @@ Projects, orders and recipe progress stay with each character.
 ## UI support
 
 The crafting window automatically matches **Daylight**, **Ellesmere UI** or **ForeverForge UI**, from recipe text to buttons and panels. With the standard **Blizzard UI**, it uses Blizzard styling. You can switch back to your usual crafting window with **Use original window**.
+
+## Report an issue
+
+[Report an issue on GitHub](https://github.com/bhuddleston42/ProfessionSteward/issues). Include your addon version, what you did, and what happened. Remove personal details from screenshots and error messages.
